@@ -104,18 +104,18 @@ The run directory contains:
 
 - `final.md`, the report to act on:
   - the outcome, the reviewers, the run's start and end times, and its wall time;
-  - a warning if the latest plan's Dispositions leave out a finding;
+  - a warning if the latest plan's Dispositions leave out a finding, or if the final report leaves out a plan item or adds one;
   - the drafter's final report: findings ordered by severity, each with its location, problem, fix, and any remarks; unresolved disputes; and remarks about the whole report. Remarks mark only decisions left to you. If the report turn failed, the latest plan and its suggested amendments take its place;
   - when the run didn't converge, the blocking disagreements as each reviewer stated them;
   - resume commands.
 - `details.md`, how the run went:
   - the outcome, the working directory, the drafter, and the run's times;
-  - the Dispositions warning, if any;
+  - the Dispositions and report warnings, if any;
   - remaining blocking disagreements, with both positions;
   - non-blocking notes that are still current. Superseded notes are listed only by item and turn, with their text left in `turns/`: notes from before the latest plan on a finding it disposes of or on an earlier version of a plan item, and notes on an item whose position a later turn changed;
   - the latest plan, followed by **Suggested amendments not in the plan**: the non-blocking notes from the final approval and from the drafter's confirmation;
   - the approver's last response, reported position changes, and resume commands;
-  - a turn table with each turn's time and cost, and totals per reviewer. Claude reports a session's cost so far, so each turn shows the increase. Pi reports no cost.
+  - a turn table with each turn's time and cost, and totals per reviewer. Claude reports a session's cost so far, so each turn shows the increase. Pi reports no cost. A failed call that was retried shows as `error, retried`, followed by the retry under the same turn number.
 - `turns/`: every prompt and reply, numbered in order
 - `brief.md`, `progress.log`, and `run.json` (outcome, start and end times, each reviewer's session and settings, and the turn log); detached runs also write `stderr.log`
 - `verify-1/`, `verify-2/`, ...: one directory per [verify run](#verify-applied-changes)
@@ -159,7 +159,7 @@ The reviewers are configured for read-only work, but these controls are guardrai
 
 - Two models agreeing is not verification. Shared blind spots survive, so check the plan before acting on it.
 - The Dispositions check counts a reviewer's finding ids only where they start a line, as headings, list items, and table rows do. It misses a finding a reviewer never numbered or numbered only mid-sentence.
-- The drafter writes the final report alone, after the approval. `details.md` keeps the approved plan; compare the two if a fix in the report looks different from what you expected.
+- The drafter writes the final report alone, after the approval. `final.md` warns when the report leaves out a plan item or adds one, but not when it changes what a fix does. `details.md` keeps the approved plan; compare the two if a fix in the report looks different from what you expected.
 - Each turn at high thinking levels can take many minutes; a full run is up to about a dozen agent turns.
 - Pi compaction is disabled in this setup, so a very large target, a long debate, or a verify run on top of a long session can run out of context.
 - A reviewer's question (`needs_human`) stops the run. Answer it by resuming that session. There is no resume for the run itself yet.
@@ -168,9 +168,9 @@ The reviewers are configured for read-only work, but these controls are guardrai
 
 ## Troubleshooting
 
-- **`protocol_error`:** a reviewer didn't end its reply with a valid status block, even after one retry. See its reply in `turns/`.
+- **`protocol_error`:** a reviewer didn't end its reply with a valid status block, even after one retry. When approving or confirming the plan, a status that contradicts its blocking list (`open` with nothing blocking, or `agree` with blocking items) also counts as invalid. See its reply in `turns/`.
 - **`disputed`:** the approver accepted the plan, but the drafter kept objections to it. Both positions are in `final.md`; you decide.
 - **`deviations`** (verify): at least one reviewer found a blocking difference between the changes and the plan. `verify.md` lists each reviewer's position.
-- **`error`:** an agent CLI call failed or timed out; `final.md` has the message. When one reviewer fails during a parallel phase, the other is stopped too. Check that the CLI works on its own (`claude -p "hi"`, `pi -p "hi"`).
+- **`error`:** an agent CLI call failed or timed out; `final.md` has the message. A failed call is retried once after 30 seconds before the run ends, but a timeout or a CLI that couldn't start is not. When one reviewer fails during a parallel phase, the other is stopped too. Check that the CLI works on its own (`claude -p "hi"`, `pi -p "hi"`).
 - **`status` says the run stopped early:** the script itself failed. See `stderr.log` (detached runs) or the command's output.
 - **Reviewer can't read files:** make sure `--cwd` is the repository that contains the target, and that the brief's paths are relative to it.

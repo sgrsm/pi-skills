@@ -51,6 +51,7 @@ CLAUDE_READ_ONLY_GIT = ("git status", "git diff", "git log", "git show", "git bl
 # --output makes diff-producing Git commands write a file.
 CLAUDE_DENIED = ("Edit", "Write", "NotebookEdit", "Bash(git *--output*)")
 TERMINATE_GRACE = 10.0
+RETRY_DELAY = 30.0  # seconds before the one retry of a failed agent call
 CANCEL_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
 EXIT_CONVERGED, EXIT_ERROR, EXIT_UNRESOLVED, EXIT_NEEDS_HUMAN = 0, 1, 2, 3
@@ -143,8 +144,11 @@ def relay(text: str) -> str:
 FINDING_ID_RE = re.compile(r"\b([AB])(\d+)\b")
 # An id that starts a line, after Markdown decoration or a list number, as in
 # "### A1 · Major", "- **A2**", "| B1 | ...", or "1. A3".
-FINDING_LABEL_RE = re.compile(r"^[ \t>#*_|-]*(?:\d+[.)][ \t]+[*_]*)?([AB])(\d+)\b", re.MULTILINE)
+LINE_START = r"^[ \t>#*_|-]*(?:\d+[.)][ \t]+[*_]*)?"
+FINDING_LABEL_RE = re.compile(LINE_START + r"([AB])(\d+)\b", re.MULTILINE)
 PLAN_ID_RE = re.compile(r"\bU(\d+)\b")
+PLAN_ITEM_RE = re.compile(LINE_START + r"U(\d+)\b", re.MULTILINE)
+REPORT_ITEM_RE = re.compile(r"^#{1,6}[ \t]+U(\d+)\b", re.MULTILINE)
 UNPLANNED_ID_RE = re.compile(r"X(\d+)")
 DISPOSITIONS_RE = re.compile(r"^[^\w\n]*Dispositions?\b", re.IGNORECASE | re.MULTILINE)
 SECTION_END_RE = re.compile(r"^(?:#{1,6}[ \t]|[^\w\n]*Unresolved\b)", re.IGNORECASE | re.MULTILINE)
@@ -180,6 +184,19 @@ def id_order(finding: str) -> tuple[str, int]:
 def next_finding_id(review: str, label: str) -> str:
     numbers = [int(finding[1:]) for finding in finding_ids(review, label)]
     return f"{label}{max(numbers, default=0) + 1}"
+
+
+def plan_items(plan: str) -> set[str]:
+    """Plan item ids (U1, ...) that start a line before the Dispositions section."""
+    text = strip_status(plan)
+    if start := DISPOSITIONS_RE.search(text):
+        text = text[:start.start()]
+    return {f"U{int(number)}" for number in PLAN_ITEM_RE.findall(text)}
+
+
+def report_items(report: str) -> set[str]:
+    """Plan item ids that head a section of the final report (### U1 · ...)."""
+    return {f"U{int(number)}" for number in REPORT_ITEM_RE.findall(strip_status(report))}
 
 
 def dispositions(plan: str) -> str | None:
@@ -416,7 +433,12 @@ def other(label: str) -> str:
 
 
 class AgentError(RuntimeError):
-    """An agent CLI call failed."""
+    """An agent CLI call failed. `retry` is False where a retry cannot help:
+    the CLI could not start, the turn timed out, or the run is stopping."""
+
+    def __init__(self, message: str, retry: bool = True):
+        super().__init__(message)
+        self.retry = retry
 
 
 class ProtocolError(RuntimeError):
@@ -476,10 +498,14 @@ class ChildProcesses:
         self._closed = False
         self._lock = threading.RLock()  # also taken from the signal handler
 
-    def check_open(self) -> None:
+    @property
+    def closed(self) -> bool:
         with self._lock:
-            if self._closed:
-                raise AgentError("the run is stopping; no new reviewer can start")
+            return self._closed
+
+    def check_open(self) -> None:
+        if self.closed:
+            raise AgentError("the run is stopping; no new reviewer can start", retry=False)
 
     def add(self, proc: subprocess.Popen) -> None:
         with self._lock:
@@ -518,7 +544,7 @@ def run_cli(cmd: list[str], cwd: Path, stdin_text: str | None, timeout: float | 
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env={**os.environ, **env} if env else None)
     except OSError as error:
-        raise AgentError(f"{cmd[0]} could not be started: {error}") from None
+        raise AgentError(f"{cmd[0]} could not be started: {error}", retry=False) from None
     try:
         try:
             CHILDREN.add(proc)
@@ -531,7 +557,7 @@ def run_cli(cmd: list[str], cwd: Path, stdin_text: str | None, timeout: float | 
                 pass
             if isinstance(error, AgentError):
                 raise
-            raise AgentError(f"{cmd[0]} did not finish within {timeout:.0f}s") from None
+            raise AgentError(f"{cmd[0]} did not finish within {timeout:.0f}s", retry=False) from None
     finally:
         CHILDREN.discard(proc)
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
@@ -707,6 +733,7 @@ class Exchange:
         self.history: list[Reply] = []
         self.approval_turns = 0
         self._lock = threading.Lock()
+        self._stopping = threading.Event()  # a parallel turn failed and its sibling is being stopped
 
     def run(self) -> Outcome:
         try:
@@ -747,6 +774,7 @@ class Exchange:
             failed = next((future for future in done if future.exception()), None)
             if failed and pending:
                 self.echo(f"{phase}: a reviewer failed; stopping the other")
+                self._stopping.set()
                 self.terminate()
             concurrent.futures.wait(futures.values())
         finally:
@@ -784,13 +812,20 @@ class Exchange:
         agent = self.agents[label]
         entry = {"seq": seq, "label": label, "kind": agent.kind, "phase": phase}
         self.log.write_turn(seq, label, phase, "prompt", prompt)
-        self.echo(f"Reviewer {label} ({agent.kind}) {phase}: started")
-        start = time.monotonic()
-        try:
-            text, meta = agent.send(prompt)
-        except AgentError as error:
-            self.log.add_turn({**entry, "seconds": round(time.monotonic() - start, 1), "error": str(error)})
-            raise AgentError(f"Reviewer {label} ({agent.kind}), {phase}: {error}") from None
+        for attempt in (1, 2):
+            self.echo(f"Reviewer {label} ({agent.kind}) {phase}: started")
+            start = time.monotonic()
+            try:
+                text, meta = agent.send(prompt)
+                break
+            except AgentError as error:
+                retry = attempt == 1 and error.retry and self._running()
+                self.log.add_turn({**entry, "seconds": round(time.monotonic() - start, 1), "error": str(error),
+                                   **({"retried": True} if retry else {})})
+                if retry:
+                    self.echo(f"Reviewer {label} {phase}: {error}; retrying in {RETRY_DELAY:.0f}s")
+                if not (retry and self._running(after=RETRY_DELAY)):
+                    raise AgentError(f"Reviewer {label} ({agent.kind}), {phase}: {error}") from None
         entry.update(seconds=round(time.monotonic() - start, 1),
                      **{key: meta[key] for key in ("session_id", "cost_usd", "session_cost_usd")
                         if meta.get(key) is not None})
@@ -798,6 +833,16 @@ class Exchange:
         self.log.add_turn(entry)
         return text, entry
 
+    def _running(self, after: float = 0.0) -> bool:
+        """Whether the run is still going `after` seconds from now. Returns False
+        as soon as it starts stopping: a parallel sibling failed, or it was cancelled."""
+        deadline = time.monotonic() + after
+        while not (self._stopping.is_set() or CHILDREN.closed):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return True
+            self._stopping.wait(min(remaining, 0.5))
+        return False
 
 
 class Orchestrator(Exchange):
@@ -868,6 +913,20 @@ class Orchestrator(Exchange):
                 return stop
             self.plan = self.drafter_last = revision
             prompt = APPROVAL.substitute(peer=drafter, plan=relay(revision.text))
+
+    def _parse(self, label: str, phase: str, text: str) -> Status:
+        """An approval or confirmation decides the next step, so its status and
+        blocking list must agree: `open` with nothing blocking would cost a
+        revision round, and `agree` with blocking items is ambiguous."""
+        status = parse_status(text)
+        if phase in ("approve", "confirm"):
+            if status.status == "open" and not status.blocking:
+                raise StatusError("status `open` needs at least one `blocking` entry; "
+                                  "use `agree` if nothing blocks the plan")
+            if status.status == "agree" and status.blocking:
+                raise StatusError("status `agree` cannot have `blocking` entries; "
+                                  "use `open` if they still block the plan")
+        return status
 
     def _approve(self, prompt: str) -> None:
         self.approval_turns += 1
@@ -1115,6 +1174,24 @@ def disposition_warning(orch: Orchestrator) -> str | None:
             "Check the turns for findings the plan may have dropped.")
 
 
+def report_warning(orch: Orchestrator) -> str | None:
+    """The drafter writes the report alone, so check that it keeps the plan's
+    items and adds none. Skipped when the plan's items can't be told apart."""
+    if orch.report is None or orch.plan is None or not (planned := plan_items(orch.plan.text)):
+        return None
+    reported = report_items(orch.report.text)
+    missing, added = planned - reported, reported - planned
+    problems = []
+    if missing:
+        problems.append(f"has no section for {', '.join(sorted(missing, key=id_order))}, which the latest plan lists")
+    if added:
+        problems.append(f"has {', '.join(sorted(added, key=id_order))}, which the latest plan does not list")
+    if not problems:
+        return None
+    return (f"> **Warning:** the final report {' and '.join(problems)}. "
+            "Compare it with the plan in `details.md`.")
+
+
 def reviewer_totals(orch: Exchange, turns: list[dict]) -> list[str]:
     lines = []
     for label in LABELS:
@@ -1136,8 +1213,9 @@ def render_final(outcome: Outcome, orch: Orchestrator, log: RunLog, title: str,
     lines = [f"# Cross-review: {title}", "", describe(outcome, orch), "",
              f"- Reviewers: {reviewer(orch, 'A')} and {reviewer(orch, 'B')}",
              run_times(log.started, ended or dt.datetime.now()), ""]
-    if warning := disposition_warning(orch):
-        lines += [warning, ""]
+    for warning in (disposition_warning(orch), report_warning(orch)):
+        if warning:
+            lines += [warning, ""]
     lines += questions(orch, outcome)
 
     plan = orch.plan
@@ -1177,8 +1255,9 @@ def render_details(outcome: Outcome, orch: Orchestrator, log: RunLog, title: str
              "U1, U2, ... are plan items",
              run_times(log.started, ended or dt.datetime.now()),
              f"- Run directory: `{log.dir}`", ""]
-    if warning := disposition_warning(orch):
-        lines += [warning, ""]
+    for warning in (disposition_warning(orch), report_warning(orch)):
+        if warning:
+            lines += [warning, ""]
 
     lines += questions(orch, outcome)
 
@@ -1243,7 +1322,7 @@ def report_tail(exchange: Exchange, log: RunLog) -> list[str]:
     turns = log.turns
     lines += ["## Turns", "", "| # | Reviewer | Phase | Time | Cost | Status | Blocking |", "|---|---|---|---|---|---|---|"]
     for entry in turns:
-        status = entry.get("status") or ("error" if "error" in entry else "")
+        status = entry.get("status") or ("error, retried" if entry.get("retried") else "error" if "error" in entry else "")
         cost = f"${entry['cost_usd']:.2f}" if entry.get("cost_usd") is not None else ""
         lines.append(f"| {entry['seq']} | {display_name(entry['kind'])} | {entry['phase']} | "
                      f"{duration(entry.get('seconds', 0))} | {cost} | {status} | {', '.join(entry.get('blocking', []))} |")

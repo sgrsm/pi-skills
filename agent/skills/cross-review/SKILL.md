@@ -41,7 +41,7 @@ When the run has finished, read `<run-dir>/final.md`. It has the outcome and the
 - the outcome: converged, disputed, approval cap, a reviewer's question, cancelled, or an error;
 - the findings, most severe first, condensed without changing their meaning, each with its remarks;
 - remaining blocking disagreements, with both positions;
-- any warning, such as findings missing from the plan's Dispositions or a report that couldn't be written;
+- any warning, such as findings missing from the plan's Dispositions, a report that leaves out or adds plan items, or a report that couldn't be written;
 - the resume commands, if the user may want to continue a reviewer's session.
 
 `details.md` has the reviewers' exchange, notes, position changes, and turns; read it only when `final.md` leaves a question open.

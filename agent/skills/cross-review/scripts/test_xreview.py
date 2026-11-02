@@ -307,14 +307,16 @@ class RunCliTest(unittest.TestCase):
         not_executable = self.dir / "cli"
         not_executable.write_text("#!/bin/sh\n")
         not_executable.chmod(stat.S_IRUSR | stat.S_IWUSR)
-        with self.assertRaisesRegex(AgentError, "could not be started"):
+        with self.assertRaisesRegex(AgentError, "could not be started") as caught:
             run_cli([str(not_executable)], self.dir, None, 5)
+        self.assertFalse(caught.exception.retry)
 
     def test_timeout_stops_the_whole_process_group(self):
         pid_file = self.dir / "grandchild"
         cmd = ["sh", "-c", f"sleep 60 & echo $! > {pid_file}; wait"]
-        with self.assertRaisesRegex(AgentError, "did not finish within 1s"):
+        with self.assertRaisesRegex(AgentError, "did not finish within 1s") as caught:
             run_cli(cmd, self.dir, None, 1, grace=2)
+        self.assertFalse(caught.exception.retry)
         grandchild = int(pid_file.read_text())
         self.assertTrue(wait_until(lambda: not pid_alive(grandchild)), "grandchild still running")
 
@@ -325,9 +327,10 @@ class RunCliTest(unittest.TestCase):
     def test_closed_run_does_not_start_another_cli(self):
         self.children.close(grace=0.1)
         with mock.patch.object(xreview.subprocess, "Popen") as launch:
-            with self.assertRaisesRegex(AgentError, "run is stopping"):
+            with self.assertRaisesRegex(AgentError, "run is stopping") as caught:
                 run_cli(["unused-cli"], self.dir, None, 5)
         launch.assert_not_called()
+        self.assertFalse(caught.exception.retry)
 
     def test_close_during_launch_escalates_for_a_sigterm_resistant_cli(self):
         cmd = [sys.executable, "-c", "import signal, time; "
@@ -364,9 +367,10 @@ class OrchestratorTest(unittest.TestCase):
         self.run_dir = Path(self.tmp.name) / "run"
         self.messages = []
         self.children = xreview.ChildProcesses()
-        patcher = mock.patch.object(xreview, "CHILDREN", self.children)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for name, value in (("CHILDREN", self.children), ("RETRY_DELAY", 0)):
+            patcher = mock.patch.object(xreview, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def orchestrate(self, a_replies, b_replies, drafter="A", max_approval_turns=3, terminate=None, report=False):
         self.a = FakeAgent("claude", a_replies)
@@ -450,7 +454,8 @@ class OrchestratorTest(unittest.TestCase):
 
     def test_failed_report_falls_back_to_the_plan_and_its_amendments(self):
         outcome, orch, log = self.orchestrate(
-            [reply("A-REVIEW"), reply("A-CROSS"), reply("A-PLAN U1"), AgentError("claude exited 1")],
+            [reply("A-REVIEW"), reply("A-CROSS"), reply("A-PLAN U1"), AgentError("claude exited 1"),
+             AgentError("claude exited 1")],
             [reply("B-REVIEW"), reply("B-CROSS"), reply("B-OK", status="agree", non_blocking=["U1"])],
             report=True,
         )
@@ -627,6 +632,63 @@ class OrchestratorTest(unittest.TestCase):
         self.assertIn("from B3 on", self.b.prompts[1])
         self.assertNotIn("Warning", render_final(outcome, orch, log, "t"))
 
+    def test_report_warns_when_it_drops_or_adds_plan_items(self):
+        plan = ("### U1 · Major · Fix\n2. **U2** · Minor · Rename\n\n"
+                "## Dispositions\n- A1 → U1\n- B1 → U3\n\n## Unresolved\n- U4: kept out.")
+        cases = {
+            "kept": (plan, "### U2 · Minor · Rename\n\n### U1 · Major · Fix", None),
+            "dropped": (plan, "### U1 · Major · Fix", "has no section for U2, which the latest plan lists."),
+            "added": (plan, "### U1 · Major · Fix\n### U2 · Minor · Rename\n### U3 · Minor · Extra",
+                      "has U3, which the latest plan does not list."),
+            "items not told apart": ("The plan: U1 fixes A1, U2 renames.", "### U1 · Major · Fix", None),
+        }
+        for name, (plan_text, report, warning) in cases.items():
+            with self.subTest(name):
+                self.run_dir = Path(self.tmp.name) / name.replace(" ", "-")
+                outcome, orch, log = self.orchestrate(
+                    [reply("A-REVIEW"), reply("A-CROSS"), reply(plan_text), reply(report)],
+                    [reply("B-REVIEW"), reply("B-CROSS"), reply("ok", status="agree")],
+                    report=True,
+                )
+                final, details = render_final(outcome, orch, log, "t"), render_details(outcome, orch, log, "t")
+                if warning:
+                    self.assertIn(f"> **Warning:** the final report {warning} Compare it with the plan", final)
+                    self.assertIn(warning, details)
+                else:
+                    self.assertNotIn("Warning", final)
+
+    def test_open_approval_without_blocking_items_is_asked_to_settle_its_status(self):
+        outcome, _, log = self.orchestrate(
+            [reply("A-REVIEW"), reply("A-CROSS"), reply("PLAN")],
+            [reply("B-REVIEW"), reply("B-CROSS"), reply("looks fine", non_blocking=["U1"]),
+             block(status="agree", non_blocking=["U1"])],
+        )
+        self.assertEqual("converged", outcome.result)
+        self.assertEqual(1, outcome.approval_turns)
+        self.assertIn("status `open` needs at least one `blocking` entry", self.b.prompts[3])
+        self.assertEqual(["approve", "approve-status-retry"], [entry["phase"] for entry in log.turns[-2:]])
+
+    def test_agreeing_approval_with_blocking_items_is_asked_to_settle_its_status(self):
+        outcome, _, _ = self.orchestrate(
+            [reply("A-REVIEW"), reply("A-CROSS"), reply("P1"), reply("P2")],
+            [reply("B-REVIEW"), reply("B-CROSS"), reply("mostly fine", status="agree", blocking=["U2"]),
+             block(blocking=["U2"]), reply("ok", status="agree")],
+        )
+        self.assertEqual("converged", outcome.result)
+        self.assertEqual(2, outcome.approval_turns)
+        self.assertIn("status `agree` cannot have `blocking` entries", self.b.prompts[3])
+        self.assertIn("mostly fine", self.a.prompts[3])
+        self.assertIn("hold U2", self.a.prompts[3])
+
+    def test_confirmation_whose_status_stays_contradictory_is_a_protocol_error(self):
+        outcome, _, _ = self.orchestrate(
+            [reply("A-REVIEW"), reply("A-CROSS"), reply("PLAN", blocking=["U3"]), reply("settled"), block()],
+            [reply("B-REVIEW"), reply("B-CROSS"), reply("all fine", status="agree")],
+        )
+        self.assertEqual("protocol_error", outcome.result)
+        self.assertIn("Reviewer A", outcome.detail)
+        self.assertIn("status `open` needs at least one `blocking` entry", self.a.prompts[4])
+
     def test_needs_human_stops_after_parallel_phase(self):
         outcome, orch, log = self.orchestrate(
             [reply("A-REVIEW")],
@@ -662,11 +724,44 @@ class OrchestratorTest(unittest.TestCase):
         self.assertEqual("protocol_error", outcome.result)
         self.assertIn("Reviewer B", outcome.detail)
 
-    def test_agent_failure_stops_the_run(self):
-        outcome, orch, log = self.orchestrate([reply("A-REVIEW")], [AgentError("pi exited 1")])
+    def test_agent_failure_that_persists_after_a_retry_stops_the_run(self):
+        outcome, orch, log = self.orchestrate([reply("A-REVIEW")], [AgentError("pi exited 1"), AgentError("pi exited 1")])
         self.assertEqual("error", outcome.result)
         self.assertIn("pi exited 1", outcome.detail)
+        self.assertEqual(2, len(self.b.prompts))
         self.assertIn("No unified plan", render_final(outcome, orch, log, "t"))
+
+    def test_failed_call_is_retried_once_in_the_same_turn(self):
+        outcome, orch, log = self.orchestrate(
+            [reply("A-REVIEW"), reply("A-CROSS"), AgentError("claude reported error_during_execution"), reply("PLAN")],
+            [reply("B-REVIEW"), reply("B-CROSS"), reply("ok", status="agree")],
+        )
+        self.assertEqual("converged", outcome.result)
+        self.assertEqual(self.a.prompts[2], self.a.prompts[3])
+        self.assertIn("PLAN", orch.plan.text)
+        self.assertIn("Reviewer A draft: claude reported error_during_execution; retrying in 0s", self.messages)
+        self.assertTrue((self.run_dir / "turns" / "05-A-draft.reply.md").exists())
+        details = render_details(outcome, orch, log, "t")
+        self.assertIn("| 5 | Claude | draft | 0s |  | error, retried |  |\n| 5 | Claude | draft | 0s |  | open |  |",
+                      details)
+
+    def test_failure_that_a_retry_cannot_fix_is_not_retried(self):
+        outcome, _, _ = self.orchestrate(
+            [reply("A-REVIEW")], [AgentError("pi did not finish within 3600s", retry=False)])
+        self.assertEqual("error", outcome.result)
+        self.assertIn("did not finish", outcome.detail)
+        self.assertEqual(1, len(self.b.prompts))
+
+    def test_stopping_the_run_ends_the_wait_for_a_retry(self):
+        timer = threading.Timer(0.2, self.children.close, kwargs={"grace": 0.1})
+        self.addCleanup(timer.cancel)
+        timer.start()
+        started = time.monotonic()
+        with mock.patch.object(xreview, "RETRY_DELAY", 30):
+            outcome, _, _ = self.orchestrate([reply("A-REVIEW")], [AgentError("pi exited 1")])
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual("error", outcome.result)
+        self.assertEqual(1, len(self.b.prompts))
 
     def test_failed_turn_stops_the_parallel_sibling(self):
         released = threading.Event()
@@ -676,10 +771,12 @@ class OrchestratorTest(unittest.TestCase):
             return AgentError("terminated")
 
         outcome, _, _ = self.orchestrate(
-            [AgentError("claude exited 1")], [blocked_until_terminated], terminate=released.set)
+            [AgentError("claude exited 1"), AgentError("claude exited 1")], [blocked_until_terminated],
+            terminate=released.set)
         self.assertTrue(released.is_set())
         self.assertEqual("error", outcome.result)
         self.assertIn("claude exited 1", outcome.detail)
+        self.assertEqual(1, len(self.b.prompts), "a stopped sibling is not retried")
 
     def test_failed_parallel_turn_blocks_a_sibling_that_has_not_launched_yet(self):
         ready, stopped = threading.Event(), threading.Event()
@@ -701,7 +798,7 @@ class OrchestratorTest(unittest.TestCase):
 
         with mock.patch.object(self.children, "terminate_all", side_effect=terminate_then_release):
             with mock.patch.object(xreview.subprocess, "Popen", side_effect=AssertionError("late launch")) as launch:
-                outcome, _, _ = self.orchestrate([first_failure], [late_sibling])
+                outcome, _, _ = self.orchestrate([first_failure, AgentError("claude exited 1")], [late_sibling])
         self.assertEqual("error", outcome.result)
         self.assertIn("claude exited 1", outcome.detail)
         launch.assert_not_called()
@@ -719,9 +816,10 @@ class OrchestratorTest(unittest.TestCase):
         outcome, orch, log = self.orchestrate(
             [reply("A-REVIEW"), reply("A-CROSS"), reply("P1"), reply("P2")],
             [reply("B-REVIEW"), reply("B-CROSS"), reply("no", blocking=["U1"], non_blocking=["U2"]),
-             AgentError("pi exited 1")],
+             AgentError("pi exited 1"), AgentError("pi exited 1")],
         )
         self.assertEqual("error", outcome.result)
+        self.assertIn("pi exited 1", outcome.detail)
         final = render_details(outcome, orch, log, "t")
         self.assertIn("P2", final)
         self.assertIn("reviewed an earlier version of the plan", final)
