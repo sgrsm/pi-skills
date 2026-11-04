@@ -199,6 +199,13 @@ def report_items(report: str) -> set[str]:
     return {f"U{int(number)}" for number in REPORT_ITEM_RE.findall(strip_status(report))}
 
 
+def report_section(report: str, title: str) -> str:
+    """The body of a top-level report section, excluding the following section."""
+    match = re.search(r"^##[ \t]+" + re.escape(title) + r"[ \t]*\n(.*?)(?=^##[ \t]|\Z)",
+                      strip_status(report), re.MULTILINE | re.DOTALL | re.IGNORECASE)
+    return match.group(1).strip() if match else ""
+
+
 def dispositions(plan: str) -> str | None:
     """The plan's last Dispositions section, up to the next heading or the
     Unresolved section, or None if the plan has none."""
@@ -212,6 +219,12 @@ def dispositions(plan: str) -> str | None:
 
 
 # --- Prompts ---------------------------------------------------------------
+
+LOCATION_GUIDANCE = """Cite locations as paths relative to the working directory, plus stable anchors: `Class.method`, `module.function`, or another named symbol for code; section or paragraph headings for documents; configuration keys where applicable. Do not cite line numbers. If no named anchor exists, use the nearest heading and a short identifying excerpt."""
+
+REPORTING_GUIDANCE = """Summarize satisfied criteria or implemented items collectively in at most one sentence, identifying exceptions. Do not enumerate successful checks, fulfilled requirements, or met acceptance criteria, and do not add praise sections. Describe unchecked criteria as unverified, not met.
+
+Detail only problems and exceptions: defects, unmet or partially met criteria, test or verification gaps, regressions, material deviations, and unresolved disagreements. Give the location, problem and consequence, and recommended action. Omit process narration, repeated conclusions, empty sections, and routine operational boilerplate. Preserve warnings, limitations, and questions that affect interpretation or the next action."""
 
 PROTOCOL = Template("""\
 # Cross-review protocol
@@ -231,7 +244,7 @@ You are Reviewer $me, one of two independent reviewers of the same target. The o
 - Check the other reviewer's claims against the artifacts before you accept or reject them.
 - Change a position only for a reason you state: evidence, the brief's criteria, or a flaw you found in your own reasoning. Conceding without a reason is a failure; so is defending a position you no longer hold.
 - A disagreement is **blocking** only if it changes whether something gets changed at all, what a change does (behavior or meaning, not phrasing), or whether a Major or Moderate finding is real. Disagreements only about severity, wording preferences, alternative phrasings, and Minor nits are **non-blocking**: record them under `non_blocking`, state them once, briefly, and never withhold agreement over them.
-- Cite locations as paths relative to the working directory, `$cwd`.
+- The working directory is `$cwd`. $locations
 - If you cannot continue without the human (material ambiguity in the brief, missing access), set status `needs_human` and ask in `question`. Do not guess, and do not ask the other reviewer.
 
 ## Status block
@@ -352,13 +365,17 @@ $settled Write the final report for the human, who reads only the report, not th
 
 Base it on your latest plan and on Reviewer $peer's last response to it, below. Change nothing of substance: add no findings, drop no plan items, and don't change what a fix does. Fold in a non-blocking amendment from Reviewer $peer only if you agree with it; otherwise mention it in that item's remarks.
 
-Start with one or two sentences on whether the target needs changes. Then use this structure:
+$reporting
+
+$locations
+
+Start with one brief sentence on whether the target needs changes, without restating the run's outcome. If there are no plan items, say "No issues found within the reviewed scope", note any material verification limitations, and omit empty headings. Otherwise use this structure:
 
 ## Findings
 
 One `###` heading per plan item, `### U<n> · <severity> · <short title>`, ordered by severity (Major, then Moderate, then Minor) and, within a severity, by importance. Under each heading:
 
-- **Location:** files with line numbers or sections.
+- **Location:** path plus a symbol or section anchor, as above.
 - **Problem:** what is wrong and what it leads to.
 - **Fix:** the change to make, with the exact wording where the plan gives it. Include what is needed to apply it correctly, such as an order or a condition, and say so if the item is optional.
 - **Remarks:** only where the human has to decide: the reviewers disagree about this item's severity or fix, or they proposed different fixes and the better one depends on the human's preference. Give each position or option, which reviewer holds it (Reviewer A or Reviewer B, yourself included), and what it leads to. Risks, caveats, and background are not remarks; leave the line out when there is nothing to decide.
@@ -385,7 +402,7 @@ SETTLED = {
 UNRESOLVED_SECTION = """
 ## Unresolved
 
-Each disagreement that still blocks the plan: the plan item it concerns, and both reviewers' positions, each stated as its reviewer would state it. The human decides these.
+Each disagreement that still blocks the plan: the plan item it concerns, and both reviewers' positions, each stated as its reviewer would state it. The human decides these. State each disagreement once, here rather than repeating it in the findings.
 """
 
 VERIFY = Template("""\
@@ -395,9 +412,15 @@ Since this review ended, its unified plan has been applied, at least in part, by
 
 $changes
 
-For each plan item, give a verdict: `implemented` (as the plan says), `partial` (part of it is missing), `deviates` (done differently: say how), or `missing`. Then list **unplanned changes**, edits that no plan item called for, and **regressions**, anything the changes break or make worse, each with its location. Number them `X${me}1`, `X${me}2`, ...; Reviewer $peer numbers its own `X${peer}1`, ...
+$reporting
+
+$locations
+
+For each plan item, record a verdict in the status block; summarize implemented items collectively in prose rather than describing each success. The verdicts are: `implemented` (as the plan says), `partial` (part of it is missing), `deviates` (done differently: say how), or `missing`. Then list **unplanned changes**, edits that no plan item called for, and **regressions**, anything the changes break or make worse, each with its location. Number them `X${me}1`, `X${me}2`, ...; Reviewer $peer numbers its own `X${peer}1`, ...
 
 A finding is **blocking** if it changes what a plan item's change does (behavior or meaning, not phrasing), leaves out part of a Major or Moderate item, or is an unplanned change or regression that matters by the same test. List blocking findings under `blocking` with the plan item id or the `X${me}` id, and list the rest under `non_blocking`. Use status `agree` if nothing is blocking, `open` otherwise, or `needs_human` if you cannot verify without the human.
+
+Make every blocking position and non-blocking note self-contained: give the problem or limitation, its consequence, and the recommended action. Put its stable location in `evidence` for a blocking entry or in the non-blocking note itself. These entries, not your full prose, appear in the concise report. Include material test or evidence gaps and any self-review limitation (use item `verification` for a report-wide limitation); do not include routine positives. Every `partial`, `deviates`, or `missing` verdict must have a matching issue entry under `blocking` or `non_blocking` with the same plan item id. Preserve all per-item checks in `verdicts` even when the prose omits successes.
 
 End with the status block as before, with one more list, `verdicts`, holding one entry per plan item:
 
@@ -413,7 +436,11 @@ $plan
 VERIFY_CROSS = Template("""\
 # Your task: answer the other verification
 
-Below is Reviewer $peer's verification of the same changes, verbatim. For each deviation, missing item, unplanned change, or regression it reports, confirm it or reject it with evidence; refer to its unplanned changes and regressions by its ids (`X${peer}1`, ...). Then revisit your own verdicts in its light, and report each one you change under `changed_positions`. End with the status block, with `verdicts` for every plan item as you now see them, and list as blocking what you still consider blocking. Use status `agree` if nothing blocking remains, otherwise `open`.
+$reporting
+
+$locations
+
+Below is Reviewer $peer's verification of the same changes, verbatim. For each deviation, missing item, unplanned change, or regression it reports, confirm it or reject it with evidence; refer to its unplanned changes and regressions by its ids (`X${peer}1`, ...). Then revisit your own verdicts in its light, and report each one you change under `changed_positions`. End with the status block, with `verdicts` for every plan item as you now see them, and all current blocking and non-blocking issues and limitations, including those you retain from your first verification. Make each entry self-contained, with the problem, consequence, recommended action, and stable location; these entries appear in the concise report instead of your full prose. Every `partial`, `deviates`, or `missing` verdict, including one retained from your first verification, needs a matching issue entry with the same plan item id. When rejecting a peer's issue, retain your reason under `non_blocking` with its id so any disagreement remains visible. Use status `agree` if nothing blocking remains, otherwise `open`.
 
 <peer_message from="Reviewer $peer" phase="verification">
 $peer_text
@@ -876,6 +903,7 @@ class Orchestrator(Exchange):
             self.report = self._turn(self.drafter, "report", REPORT.substitute(
                 settled=SETTLED[outcome.result].substitute(peer=self.ratifier),
                 unresolved="" if outcome.result == "converged" else UNRESOLVED_SECTION,
+                reporting=REPORTING_GUIDANCE, locations=LOCATION_GUIDANCE,
                 peer=self.ratifier, peer_text=relay(self.approval.text)))
         except (AgentError, ProtocolError) as error:
             self.report_error = str(error)
@@ -949,7 +977,8 @@ class Orchestrator(Exchange):
         return Outcome(result, approval_turns=self.approval_turns)
 
     def _protocol(self, label: str) -> str:
-        return PROTOCOL.substitute(me=label, peer=other(label), cwd=self.cwd, peer_status=PEER_STATUS_TAG)
+        return PROTOCOL.substitute(me=label, peer=other(label), cwd=self.cwd, peer_status=PEER_STATUS_TAG,
+                                   locations=LOCATION_GUIDANCE)
 
 
 @dataclasses.dataclass
@@ -979,13 +1008,15 @@ class Verifier(Exchange):
     def _run(self) -> Outcome:
         self.checks = self._parallel("verify", {
             label: VERIFY.substitute(me=label, peer=other(label), plan_label=self.plan.label, plan_seq=self.plan.seq,
-                                     changes=self.changes, plan=relay(self.plan.text))
+                                     changes=self.changes, plan=relay(self.plan.text),
+                                     reporting=REPORTING_GUIDANCE, locations=LOCATION_GUIDANCE)
             for label in LABELS})
         if stop := self._needs_human(self.checks.values()):
             return stop
         if self.cross:
             self.answers = self._parallel("verify-cross", {
-                label: VERIFY_CROSS.substitute(peer=other(label), peer_text=relay(self.checks[other(label)].text))
+                label: VERIFY_CROSS.substitute(peer=other(label), peer_text=relay(self.checks[other(label)].text),
+                                               reporting=REPORTING_GUIDANCE, locations=LOCATION_GUIDANCE)
                 for label in LABELS})
             if stop := self._needs_human(self.answers.values()):
                 return stop
@@ -996,6 +1027,15 @@ class Verifier(Exchange):
         status = parse_status(text)
         if phase == "verify" and status.status != "needs_human" and not status.verdicts:
             raise StatusError("the verify status block needs `verdicts`, one entry per plan item")
+        if status.status != "needs_human":
+            previous = self.checks.get(label) if phase == "verify-cross" else None
+            verdicts = status.verdicts or (previous.status.verdicts if previous else ())
+            described = {item_id(entry) for entry in (*status.blocking, *status.non_blocking)}
+            unexplained = {item_id(entry) for entry in verdicts
+                           if entry["verdict"].strip().lower() != "implemented"} - described
+            if unexplained:
+                raise StatusError("negative verdicts need an issue entry under `blocking` or `non_blocking`: "
+                                  + ", ".join(sorted(unexplained, key=item_order)))
         return qualify_unplanned(status, label)
 
     def latest(self) -> dict[str, Reply]:
@@ -1041,17 +1081,16 @@ def stopped(outcome: Outcome) -> str | None:
 def describe(outcome: Outcome, orch: Orchestrator) -> str:
     if text := stopped(outcome):
         return text
-    turns = f"{outcome.approval_turns} approval turn{'s' if outcome.approval_turns != 1 else ''}"
     return {
-        "converged": f"**Converged.** Both reviewers accepted the plan, with no blocking objections left, after {turns}.",
-        "disputed": f"**Stopped with a dispute** after {turns}: Reviewer {orch.ratifier} approved the plan, but Reviewer {orch.drafter} kept blocking objections.",
-        "round_cap": f"**Stopped at the cap** of {turns} with blocking objections left.",
+        "converged": "**Converged.** Both reviewers accepted the plan; no blocking objections remain.",
+        "disputed": f"**Stopped with a dispute.** Reviewer {orch.ratifier} approved the plan, but Reviewer {orch.drafter} kept blocking objections.",
+        "round_cap": "**Stopped at the approval cap** with blocking objections left.",
     }[outcome.result]
 
 
 def describe_verify(outcome: Outcome) -> str:
     return stopped(outcome) or {
-        "verified": "**Verified.** Both reviewers found that the changes implement the plan, with nothing blocking.",
+        "verified": "**Verified.** Neither reviewer reports a blocking issue.",
         "deviations": "**Deviations found.** At least one reviewer reports a blocking deviation, missing item, "
                       "unplanned change, or regression.",
     }[outcome.result]
@@ -1210,9 +1249,7 @@ def render_final(outcome: Outcome, orch: Orchestrator, log: RunLog, title: str,
                  ended: dt.datetime | None = None) -> str:
     """The consolidated report: the outcome, the drafter's final report (or the
     latest plan when there is none), and where to find the details."""
-    lines = [f"# Cross-review: {title}", "", describe(outcome, orch), "",
-             f"- Reviewers: {reviewer(orch, 'A')} and {reviewer(orch, 'B')}",
-             run_times(log.started, ended or dt.datetime.now()), ""]
+    lines = [f"# Cross-review: {title}", "", describe(outcome, orch), ""]
     for warning in (disposition_warning(orch), report_warning(orch)):
         if warning:
             lines += [warning, ""]
@@ -1231,16 +1268,19 @@ def render_final(outcome: Outcome, orch: Orchestrator, log: RunLog, title: str,
         lines += ["No unified plan was produced. The independent reviews and cross-examinations are in `turns/`.", ""]
 
     if outcome.result != "converged" and plan is not None:
-        if unresolved := positions_by_item((orch.approval, orch.drafter_last)):
+        reported = report_section(orch.report.text, "Unresolved") if orch.report else ""
+        unresolved = {item: positions for item, positions in positions_by_item((orch.approval, orch.drafter_last)).items()
+                      if not re.search(r"\b" + re.escape(item) + r"\b", reported, re.IGNORECASE)}
+        if unresolved:
+            if orch.report:
+                lines += ["> **Warning:** some blocking disagreements are missing from the consolidated report; "
+                          "their current positions follow.", ""]
             lines += ["## Blocking disagreements, as each reviewer stated them", ""]
             for item, positions in unresolved.items():
                 lines += [f"- **{item}**", *positions]
             lines.append("")
 
-    lines += ["---", "", "Details of the run, with the reviewers' exchange, notes, position changes, and turns: "
-              "`details.md`. Every prompt and reply: `turns/`.", "", "Continue either reviewer:", ""]
-    for label in LABELS:
-        lines += ["```bash", orch.agents[label].resume_hint(), "```", ""]
+    lines += ["Details and resume commands: `details.md`."]
     return named("\n".join(lines).rstrip("\n") + "\n", orch)
 
 
@@ -1331,19 +1371,66 @@ def report_tail(exchange: Exchange, log: RunLog) -> list[str]:
     return lines
 
 
-def verdict_table(verifier: Verifier) -> list[str]:
+def verification_items(verifier: Verifier) -> set[str]:
+    """Declared plan items, excluding prose mentions and Dispositions/Unresolved entries."""
+    body = re.split(r"^##[ \t]+(?:Unresolved|Remarks)\b", verifier.plan.text,
+                    maxsplit=1, flags=re.MULTILINE | re.IGNORECASE)[0]
+    return plan_items(body)
+
+
+def verdict_table(verifier: Verifier, *, exceptions_only: bool = False) -> list[str]:
     verdicts = verifier.verdicts()
-    if not any(verdicts.values()):
+    planned = verification_items(verifier)
+    items = planned | {item for by_item in verdicts.values() for item in by_item}
+    if exceptions_only:
+        items = {item for item in items
+                 if item not in planned or any(verdicts[label].get(item) != "implemented" for label in LABELS)}
+    if not items:
         return []
-    items = {f"U{int(n)}" for n in PLAN_ID_RE.findall(verifier.plan.text)}
-    items |= {item for by_item in verdicts.values() for item in by_item}
-    lines = ["## Verdicts", "", f"| Item | {reviewer(verifier, 'A')} | {reviewer(verifier, 'B')} |", "|---|---|---|"]
+    heading = "Plan-item exceptions" if exceptions_only else "Verdicts"
+    lines = [f"## {heading}", "", f"| Item | {reviewer(verifier, 'A')} | {reviewer(verifier, 'B')} |", "|---|---|---|"]
     for item in sorted(items, key=item_order):
-        lines.append(f"| {item} | {verdicts['A'].get(item, '—')} | {verdicts['B'].get(item, '—')} |")
+        title = item if item in planned else f"{item} (not in plan)"
+        lines.append(f"| {title} | {verdicts['A'].get(item, 'not reported')} | {verdicts['B'].get(item, 'not reported')} |")
     return lines + [""]
 
 
 def render_verify(outcome: Outcome, verifier: Verifier, log: RunLog, ended: dt.datetime | None = None) -> str:
+    """The outcome and current exceptions; full verdicts and exchanges live in verify-details.md."""
+    lines = [f"# Verification: {verifier.plan.run_dir.name}", "", describe_verify(outcome), "",
+             f"Changes: {verifier.summary}", ""]
+    if verifier.plan.result != "converged":
+        lines += [f"> **Warning:** the review ended as {verifier.plan.result}, so the reviewers did not both accept this plan.", ""]
+    lines += questions(verifier, outcome)
+
+    verdicts, items = verifier.verdicts(), verification_items(verifier)
+    implemented = sum(all(verdicts[label].get(item) == "implemented" for label in LABELS) for item in items)
+    if items:
+        lines += [f"Both reviewers mark {implemented} of {len(items)} plan items implemented.", ""]
+    else:
+        lines += ["> **Warning:** no declared plan items could be identified; do not infer complete implementation.", ""]
+    unexpected = {item for by_item in verdicts.values() for item in by_item} - items
+    if unexpected:
+        lines += ["> **Warning:** verdicts refer to items not declared in the plan: "
+                  + ", ".join(sorted(unexpected, key=item_order)) + ".", ""]
+    if any(item not in verdicts[label] for item in items for label in LABELS):
+        lines += ["> **Warning:** some verdicts were not reported; this is not evidence of implementation.", ""]
+    lines += verdict_table(verifier, exceptions_only=True)
+
+    latest = list(verifier.latest().values())
+    if blocking := positions_by_item(latest):
+        lines += ["## Blocking issues", ""]
+        for item, positions in blocking.items():
+            lines += [f"- **{item}**", *positions]
+        lines.append("")
+    if notes := collect_notes(latest):
+        lines += ["## Non-blocking notes", "",
+                  *(f"- **{item_id(entry)}** (Reviewer {reply.label}): {entry['note']}" for reply, entry in notes), ""]
+    lines += ["Full verdicts, evidence, and resume commands: `verify-details.md`."]
+    return named("\n".join(lines) + "\n", verifier)
+
+
+def render_verify_details(outcome: Outcome, verifier: Verifier, log: RunLog, ended: dt.datetime | None = None) -> str:
     plan = verifier.plan
     lines = [f"# Verification: {plan.run_dir.name}", "", describe_verify(outcome), "",
              f"- Review run: `{plan.run_dir}` ({plan.result}); plan by Reviewer {plan.label}, turn {plan.seq}",
@@ -1803,7 +1890,8 @@ def verify(args: argparse.Namespace) -> int:
     verifier = Verifier(agents, plan, changes, summary, args.cross, log, echo)
     outcome, ended = run_to_end(verifier, echo)
 
-    # verify.json first: status treats verify.md as the end-of-run marker.
+    # Supporting artifacts first: status treats verify.md as the end-of-run marker.
+    log.write("verify-details.md", render_verify_details(outcome, verifier, log, ended))
     log.write("verify.json", json.dumps({
         "outcome": dataclasses.asdict(outcome), "run_dir": str(run_dir), "plan_turn": plan.seq,
         "changes": summary, "cross": args.cross,

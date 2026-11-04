@@ -36,18 +36,19 @@ Add `--drafter`, `--max-approval-turns`, `--claude-model`, `--claude-effort`, `-
 
 ## Report the result
 
-When the run has finished, read `<run-dir>/final.md`. It has the outcome and the drafter's consolidated report: findings ordered by severity, each with its fix, then unresolved disagreements. Remarks, under a finding or at the end, mark only decisions left to the user: the reviewers disagree, or offered different fixes whose choice is a matter of preference. Report:
+When the run has finished, read `<run-dir>/final.md`. Report the outcome briefly, then the findings most severe first, with each problem's consequence and fix, without changing their meaning. Include remaining blocking disagreements with both positions and warnings that affect interpretation, such as omitted findings or plan items, added report items, or a report that could not be written. Remarks mark only decisions left to the user, not routine caveats or background.
 
-- the outcome: converged, disputed, approval cap, a reviewer's question, cancelled, or an error;
-- the findings, most severe first, condensed without changing their meaning, each with its remarks;
-- remaining blocking disagreements, with both positions;
-- any warning, such as findings missing from the plan's Dispositions, a report that leaves out or adds plan items, or a report that couldn't be written;
-- the resume commands, if the user may want to continue a reviewer's session.
+Apply this reporting policy to both review and verification reports and to your reply:
 
-`details.md` has the reviewers' exchange, notes, position changes, and turns; read it only when `final.md` leaves a question open.
+- Summarize satisfied criteria or implemented items collectively in at most one sentence, identifying exceptions, for example: "All checked ACs are met except AC2 (unmet) and AC5 (partial); see below." Do not enumerate successful checks, fulfilled requirements, or met ACs, or add praise sections. Unchecked criteria are unverified, not met.
+- Detail only problems and exceptions: defects, unmet or partially met criteria, test or verification gaps, regressions, material deviations, and unresolved disagreements. If there are no findings, say "No issues found within the reviewed scope" and mention only material verification limitations.
+- Omit process narration, repeated conclusions, empty sections, and routine operational boilerplate. Preserve actionable warnings, limitations, and questions. Point to supporting details rather than reproducing transcripts, timing/cost tables, or session instructions; include resume commands only when needed for the user's next action.
+- Cite repository-relative paths plus stable anchors: `Class.method`, `module.function`, or another named code symbol; document section or paragraph headings; configuration keys where applicable. Do not cite line numbers. If no named anchor exists, use the nearest heading and a short identifying excerpt.
+
+`details.md` has the reviewers' exchange, notes, position changes, turns, and resume commands; read it only when `final.md` leaves a question open.
 
 Present the reviewers' positions as theirs, and label any view of your own as yours. If a reviewer asked a question, relay it: the user answers by resuming that reviewer's session. Don't act on the plan unless the user asks.
 
 ## Verify applied changes
 
-When the user has applied a cross-review plan and asks both agents to check the changes, run `python3 <skill-dir>/scripts/xreview.py verify <run-dir>`, where `<run-dir>` is that review's run directory. By default it checks the uncommitted changes; pass `--diff <commit-or-range>` for committed ones, or `--patch <file>` for changes outside Git. Launch it the same way as a review, then use the `verify-N` directory it prints with `status` and `cancel`. When it finishes, read `verify.md` and report the outcome, the verdict for each plan item, blocking issues with each reviewer's position, unplanned changes, and any warning.
+When the user has applied a cross-review plan and asks both agents to check the changes, run `python3 <skill-dir>/scripts/xreview.py verify <run-dir>`, where `<run-dir>` is that review's run directory. By default it checks the uncommitted changes; pass `--diff <commit-or-range>` for committed ones, or `--patch <file>` for changes outside Git. Launch it the same way as a review, then use the `verify-N` directory it prints with `status` and `cancel`. When it finishes, read `verify.md` and apply the reporting policy above: summarize implemented items collectively and detail only exceptions, issues, material unplanned changes, disagreements, and warnings. `verify-details.md` retains all per-item verdicts, full reviewer responses, and resume commands; read it when the concise report leaves a question open.

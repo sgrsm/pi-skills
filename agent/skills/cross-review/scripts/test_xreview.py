@@ -432,20 +432,31 @@ class OrchestratorTest(unittest.TestCase):
         self.assertIn("ordered by severity", prompt)
         self.assertIn("**Remarks:** only where the human has to decide", prompt)
         self.assertIn("Risks, caveats, and background are not remarks", prompt)
+        self.assertIn("Do not enumerate successful checks", prompt)
+        self.assertIn("unverified, not met", prompt)
+        self.assertIn("Omit process narration", prompt)
+        for evidence_prompt in (self.a.prompts[0], prompt):
+            self.assertIn("Class.method", evidence_prompt)
+            self.assertIn("module.function", evidence_prompt)
+            self.assertIn("section or paragraph headings", evidence_prompt)
+            self.assertIn("Do not cite line numbers", evidence_prompt)
+        self.assertNotIn("files with line numbers", prompt)
         self.assertNotIn("## Unresolved", prompt)
 
         final = render_final(outcome, orch, log, "t")
         self.assertIn("**Converged.**", final)
-        self.assertIn("- Reviewers: Claude and Pi", final)
+        self.assertNotIn("- Reviewers:", final)
         self.assertIn("### U1 · Major · Fix it\n- **Fix:** do x.\n"
                       "- **Remarks:** Pi rates it Moderate; Claude (me) rates it Major.", final)
         self.assertNotRegex(final, r"Reviewer [AB]")
         self.assertIn("`details.md`", final)
-        self.assertIn("resume claude", final)
-        for noise in ("A-PLAN", "B-OK", "note U1", "## Turns", "Position changes", "```xreview-status"):
+        for noise in ("A-PLAN", "B-OK", "note U1", "## Turns", "Position changes", "```xreview-status",
+                      "resume claude", "Started", "approval turn"):
             self.assertNotIn(noise, final)
         details = render_details(outcome, orch, log, "t")
         self.assertIn("A-PLAN U1", details)
+        self.assertIn("resume claude", details)
+        self.assertIn("Started", details)
         self.assertIn("| 7 | Claude | report |", details)
         self.assertIn("- Finding ids: A1, A2, ... are Claude's; B1, B2, ... are Pi's", details)
         # The reviewers stay anonymous to each other: only the reports use their names.
@@ -478,8 +489,31 @@ class OrchestratorTest(unittest.TestCase):
         self.assertIn("## Unresolved", prompt)
         final = render_final(outcome, orch, log, "t")
         self.assertIn("U3: both views.", final)
-        self.assertIn("## Blocking disagreements, as each reviewer stated them\n\n- **U3**\n  - Claude: hold U3 (x)",
-                      final)
+        self.assertNotIn("## Blocking disagreements", final)
+        self.assertIn("- **U3**\n  - Claude: hold U3 (x)", render_details(outcome, orch, log, "t"))
+
+    def test_missing_unresolved_positions_stay_visible_without_repeating_covered_items(self):
+        cases = {
+            "missing section": "## Findings\n\n### U3 · Major · Fix it",
+            "empty section": "## Unresolved\n\n## Remarks\nChoose a fix.",
+            "incorrectly cleared": "## Unresolved\n\nNone.",
+            "partial section": "## Unresolved\n\nU4: both views.",
+        }
+        for name, report in cases.items():
+            with self.subTest(name=name):
+                outcome, orch, log = self.orchestrate(
+                    [reply("A-REVIEW"), reply("A-CROSS"), reply("PLAN", blocking=["U3", "U4"]),
+                     reply("still object", blocking=["U3", "U4"]), reply(report)],
+                    [reply("B-REVIEW"), reply("B-CROSS"), reply("all fine", status="agree")],
+                    report=True,
+                )
+                final = render_final(outcome, orch, log, "t")
+                self.assertIn("## Blocking disagreements, as each reviewer stated them", final)
+                self.assertIn("- **U3**\n  - Claude: hold U3 (x)", final)
+                self.assertIn("blocking disagreements are missing", final)
+                if name == "partial section":
+                    self.assertIn("U4: both views.", final)
+                    self.assertNotIn("- **U4**", final)
 
     def test_no_report_after_a_question(self):
         outcome, orch, log = self.orchestrate(
@@ -885,12 +919,131 @@ class VerifierTest(unittest.TestCase):
         self.assertEqual(["verify", "verify"], [entry["phase"] for entry in log.turns])
         report = render_verify(outcome, verifier, log)
         self.assertIn("**Verified.**", report)
-        self.assertIn("- Review run: `/runs/r1` (converged); plan by Claude, turn 5", report)
-        self.assertIn("| U1 | implemented | implemented |", report)
-        self.assertIn("| U3 | missing | — |", report)
-        self.assertIn("- **U3** (Claude, turn 1, verify): note U3", report)
-        self.assertIn("## Pi: verification (turn 2)", report)
-        self.assertNotIn("Warning", report)
+        self.assertIn("Both reviewers mark 2 of 3 plan items implemented.", report)
+        self.assertNotIn("| U1 | implemented | implemented |", report)
+        self.assertIn("| U3 | missing | not reported |", report)
+        self.assertIn("- **U3** (Claude): note U3", report)
+        self.assertIn("`verify-details.md`", report)
+        for noise in ("- Review run:", "A-CHECK", "B-CHECK", "## Sessions", "## Turns", "turn 1", "Started"):
+            self.assertNotIn(noise, report)
+        self.assertIn("some verdicts were not reported", report)
+        self.assertNotIn("reviewers did not both accept this plan", report)
+        details = xreview.render_verify_details(outcome, verifier, log)
+        self.assertIn("| U1 | implemented | implemented |", details)
+        self.assertIn("A-CHECK", details)
+        self.assertIn("B-CHECK", details)
+        self.assertIn("## Sessions", details)
+        self.assertIn("## Turns", details)
+        self.assertIn("Started", details)
+        self.assertIn("Do not enumerate successful checks", prompt)
+        self.assertIn("Do not cite line numbers", prompt)
+        self.assertIn("self-contained", prompt)
+        self.assertIn("non_blocking", prompt)
+
+    def test_successes_are_summarized_without_per_item_rows(self):
+        verdicts = [(item, "implemented") for item in ("U1", "U2", "U3")]
+        outcome, verifier, log = self.verify(
+            [reply("FULL POSITIVE A", status="agree", verdicts=verdicts)],
+            [reply("FULL POSITIVE B", status="agree", verdicts=verdicts)],
+        )
+        report = render_verify(outcome, verifier, log)
+        self.assertIn("Both reviewers mark 3 of 3 plan items implemented.", report)
+        for noise in ("## Plan-item exceptions", "## Blocking issues", "## Non-blocking notes", "| U1 |",
+                      "FULL POSITIVE", "resume claude", "## Turns"):
+            self.assertNotIn(noise, report)
+        details = xreview.render_verify_details(outcome, verifier, log)
+        self.assertIn("FULL POSITIVE A", details)
+        self.assertIn("| U1 | implemented | implemented |", details)
+        self.assertEqual({"U1": "implemented", "U2": "implemented", "U3": "implemented"},
+                         verifier.verdicts()["A"])
+
+    def test_unreported_items_are_not_counted_as_implemented(self):
+        outcome, verifier, log = self.verify(
+            [reply("A-CHECK", status="agree", verdicts=[("U1", "implemented")])],
+            [reply("B-CHECK", status="agree", verdicts=[("U1", "implemented")])],
+        )
+        report = render_verify(outcome, verifier, log)
+        self.assertIn("Both reviewers mark 1 of 3 plan items implemented.", report)
+        self.assertIn("| U2 | not reported | not reported |", report)
+        self.assertIn("| U3 | not reported | not reported |", report)
+        self.assertIn("not evidence of implementation", report)
+        self.assertNotIn("changes implement the plan", report)
+
+    def test_summary_counts_declared_items_not_prose_mentions_or_extra_verdicts(self):
+        verdicts = [("U1", "implemented"), ("U9", "implemented")]
+        outcome, verifier, log = self.verify(
+            [reply("A-CHECK", status="agree", verdicts=verdicts)],
+            [reply("B-CHECK", status="agree", verdicts=verdicts)],
+        )
+        verifier.plan.text = ("### U1 · Moderate · Fix\n\nSee U7 for an excluded proposal.\n\n"
+                              "## Dispositions\n- A1 → U1\n- B1 disputed\n\n## Unresolved\n- U8 stays out.")
+        report = render_verify(outcome, verifier, log)
+        self.assertIn("Both reviewers mark 1 of 1 plan items implemented.", report)
+        self.assertIn("items not declared in the plan: U9", report)
+        self.assertIn("| U9 (not in plan) | implemented | implemented |", report)
+        self.assertNotIn("| U7", report)
+        self.assertNotIn("| U8", report)
+        self.assertEqual("implemented", verifier.verdicts()["A"]["U9"])
+
+    def test_legacy_report_unresolved_items_are_not_counted_in_the_summary(self):
+        outcome, verifier, log = self.verify(
+            [reply("A-CHECK", status="agree", verdicts=[("U1", "implemented")])],
+            [reply("B-CHECK", status="agree", verdicts=[("U1", "implemented")])],
+        )
+        verifier.plan.text = ("## Findings\n### U1 · Moderate · Fix\n\n"
+                              "## Unresolved\n- U8 stays out.\n\n## Remarks\n- U9 is only a reference.")
+        report = render_verify(outcome, verifier, log)
+        self.assertIn("Both reviewers mark 1 of 1 plan items implemented.", report)
+        self.assertNotIn("| U8", report)
+        self.assertNotIn("| U9", report)
+
+    def test_negative_verdict_requires_an_issue_entry_before_it_can_be_reported(self):
+        note = "src/orders.py, Order.submit: validation is incomplete; invalid orders pass; add the missing check."
+        repaired = status_text({"status": "agree", "verdicts": [{"item": "U2", "verdict": "partial"}],
+                                "non_blocking": [{"item": "U2", "note": note}]})
+        outcome, verifier, log = self.verify(
+            [reply("Gap explained only in prose.", status="agree", verdicts=[("U2", "partial")]), repaired],
+            [reply("B-CHECK", status="agree", verdicts=[("U2", "implemented")])],
+        )
+        self.assertEqual("verified", outcome.result)
+        self.assertIn("negative verdicts need an issue entry", self.a.prompts[1])
+        self.assertIn(note, render_verify(outcome, verifier, log))
+        self.assertIn("verify-status-retry", [entry["phase"] for entry in log.turns])
+
+    def test_cross_reply_must_describe_retained_negative_verdicts(self):
+        verdicts = [("U2", "partial")]
+        outcome, verifier, log = self.verify(
+            [reply("A-CHECK", status="agree", non_blocking=["U2"], verdicts=verdicts),
+             reply("Still partial.", status="agree"),
+             block(status="agree", non_blocking=["U2"], verdicts=verdicts)],
+            [reply("B-CHECK", status="agree", verdicts=[("U2", "implemented")]),
+             reply("B-ANSWER", status="agree", verdicts=[("U2", "implemented")])],
+            cross=True,
+        )
+        self.assertEqual("verified", outcome.result)
+        self.assertIn("negative verdicts need an issue entry", self.a.prompts[2])
+        self.assertIn("note U2", render_verify(outcome, verifier, log))
+        self.assertIn("verify-cross-status-retry", [entry["phase"] for entry in log.turns])
+
+    def test_cross_report_uses_only_current_issues_and_keeps_history_in_details(self):
+        verdicts = [(item, "implemented") for item in ("U1", "U2", "U3")]
+        outcome, verifier, log = self.verify(
+            [reply("OLD CONCERN", non_blocking=["U2"], verdicts=verdicts),
+             reply("WITHDRAWN", status="agree", verdicts=verdicts,
+                   changed=[{"item": "U2", "from": "concern", "to": "clear", "reason": "checked"}])],
+            [reply("B-CHECK", status="agree", verdicts=verdicts),
+             reply("B-ANSWER", status="agree", verdicts=verdicts)],
+            cross=True,
+        )
+        report = render_verify(outcome, verifier, log)
+        self.assertNotIn("note U2", report)
+        self.assertNotIn("OLD CONCERN", report)
+        self.assertIn("OLD CONCERN", xreview.render_verify_details(outcome, verifier, log))
+        for prompt in (self.a.prompts[0], self.a.prompts[1]):
+            self.assertIn("Do not cite line numbers", prompt)
+            self.assertIn("Do not enumerate successful checks", prompt)
+            self.assertIn("self-contained", prompt)
+        self.assertIn("all current blocking and non-blocking", self.a.prompts[1])
 
     def test_blocking_deviations_and_unplanned_changes_are_reported(self):
         outcome, verifier, log = self.verify(
@@ -915,7 +1068,7 @@ class VerifierTest(unittest.TestCase):
         issues = report[report.index("## Blocking issues"):]
         self.assertIn("- **XA1**\n  - Claude: hold X1 (x)", issues)
         self.assertIn("- **XB1**\n  - Pi: hold X1 (x)", issues)
-        self.assertIn("- **XB2** (Pi, turn 2, verify): note X2", report)
+        self.assertIn("- **XB2** (Pi): note X2", report)
 
     def test_cross_confirmation_of_a_peer_finding_shares_its_id(self):
         outcome, verifier, log = self.verify(
@@ -958,8 +1111,10 @@ class VerifierTest(unittest.TestCase):
         report = render_verify(outcome, verifier, log)
         # A's answer changed its verdict; B's answer had none, so its first verdicts stand.
         self.assertIn("| U2 | deviates | deviates |", report)
-        self.assertIn("## Claude: answer to the other verification (turn 3)", report)
-        self.assertIn("implemented → deviates", report)
+        self.assertNotIn("## Claude: answer to the other verification (turn 3)", report)
+        details = xreview.render_verify_details(outcome, verifier, log)
+        self.assertIn("## Claude: answer to the other verification (turn 3)", details)
+        self.assertIn("implemented → deviates", details)
 
     def test_a_question_stops_before_the_cross_step(self):
         outcome, verifier, log = self.verify(
@@ -1180,8 +1335,13 @@ class VerifyEndToEndTest(unittest.TestCase):
         self.assertEqual(str(report_path), proc.stdout.strip())
         report = report_path.read_text()
         self.assertIn("**Verified.**", report)
-        self.assertIn("| U1 | implemented | implemented |", report)
+        self.assertIn("Both reviewers mark 1 of 1 plan items implemented.", report)
+        self.assertNotIn("| U1 | implemented | implemented |", report)
         self.assertIn("1 file changed", report)
+        details = (run_dir / "verify-1" / "verify-details.md").read_text()
+        self.assertIn("| U1 | implemented | implemented |", details)
+        self.assertIn("Checked.", details)
+        self.assertIn("## Turns", details)
 
         claude_args = json.loads((bin_dir / "claude.args").read_text())
         self.assertEqual("claude-session-1", claude_args[claude_args.index("--resume") + 1])

@@ -1,6 +1,6 @@
 # cross-review (prototype)
 
-Has Claude Code and Pi review the same target independently, cross-examine each other's reviews, and converge on one plan, so you don't relay their verdicts by hand. You get a single `final.md`: a consolidated report of the findings, ordered by severity, each with its fix, plus remarks wherever the reviewers left a decision to you. How the reviewers got there is in `details.md`. Once the plan is applied, `verify` has both reviewers check the changes against it.
+Has Claude Code and Pi review the same target independently, cross-examine each other's reviews, and converge on one plan, so you don't relay their verdicts by hand. You get a single `final.md`: a consolidated report of the findings, ordered by severity, each with its fix, plus remarks wherever the reviewers left a decision to you. Satisfied criteria are summarized briefly, not listed one by one; details focus on problems, gaps, and decisions. Evidence uses file paths plus code symbols such as `Class.method` or document headings, not line numbers. How the reviewers got there is in `details.md`. Once the plan is applied, `verify` has both reviewers check the changes against it.
 
 Use it when you want two independent perspectives on the same target, such as a code or skill review, and an agreed way forward. The skill is shared: Pi loads it from here, and Claude Code through the `~/.claude/skills/cross-review` symlink.
 
@@ -10,11 +10,11 @@ Use it when you want two independent perspectives on the same target, such as a 
 2. **Cross-examination:** each receives the other's review verbatim, accepts, amends, or rejects each finding, and revisits its own. It then adds any new findings the comparison brings up, numbered after its own (for example A11 or B5).
 3. **Unified plan:** one reviewer (the drafter) writes a single numbered plan (U1, U2, ...) of the changes it endorses. The plan also has a **Dispositions** line for every finding, including the new ones, and an **Unresolved** section for disputes. Each Dispositions line uses one of `→ Uk`, `merged into Uk`, `narrowed into Uk`, `withdrawn`, `rejected`, or `disputed`. The other reviewer approves or objects item by item, and the drafter revises.
 4. **Stop:** when both sides have no blocking objections left, after the approval-turn cap (default 3), or when a reviewer needs your input. If the approver accepts the plan while the drafter still lists objections, the drafter gets one turn to confirm; objections it keeps end the run as **disputed**.
-5. **Final report:** once the plan is settled (converged, disputed, or at the cap), the drafter turns it into the report in `final.md`: findings ordered by severity, each with its location, problem, and fix, then any unresolved disputes. **Remarks** appear only where you have to decide: under a finding when the reviewers disagree about its severity or fix, or proposed different fixes and the better one depends on your preference, and at the end for decisions about the whole report. Caveats and conditions for applying a fix go into the fix itself. The drafter may fold in the approver's last non-blocking amendments that it agrees with, but must not change what the plan does.
+5. **Final report:** once the plan is settled (converged, disputed, or at the cap), the drafter turns it into the report in `final.md`: findings ordered by severity, each with its location, problem, and fix. The report also shows any unresolved disputes with both reviewers' positions, without repeating them in the findings. **Remarks** appear only where you have to decide: under a finding when the reviewers disagree about its severity or fix, or proposed different fixes and the better one depends on your preference, and at the end for decisions about the whole report. Caveats and conditions for applying a fix go into the fix itself. The drafter may fold in the approver's last non-blocking amendments that it agrees with, but must not change what the plan does.
 
 A disagreement is **blocking** only if it changes whether something gets changed, what a change does, or whether a Major or Moderate finding is real. Disagreements only about severity, wording preferences, and Minor nits are non-blocking: they never cause another round, and the final report shows them as remarks when they leave you a choice. `details.md` lists them all.
 
-In the conversation, Claude is "Reviewer A" and Pi is "Reviewer B"; neither is told which model the other is. The reports (`final.md`, `details.md`, `verify.md`) call them Claude and Pi; ids keep the letters, so A1 and XA1 are Claude's, B1 and XB1 are Pi's. Reviewers may change a position only for a stated reason. `details.md` lists the position changes reviewers report, so you can spot one side simply giving in. A reviewer can also change its mind without reporting it, so check the plan's Dispositions too. `final.md` warns when they leave out a finding id that a reviewer used for its own findings in its review or cross-examination.
+In the conversation, Claude is "Reviewer A" and Pi is "Reviewer B"; neither is told which model the other is. The reports (`final.md`, `details.md`, `verify.md`, `verify-details.md`) call them Claude and Pi; ids keep the letters, so A1 and XA1 are Claude's, B1 and XB1 are Pi's. Reviewers may change a position only for a stated reason. `details.md` lists the position changes reviewers report, so you can spot one side simply giving in. A reviewer can also change its mind without reporting it, so check the plan's Dispositions too. `final.md` warns when they leave out a finding id that a reviewer used for its own findings in its review or cross-examination.
 
 ## Requirements
 
@@ -103,11 +103,11 @@ Each run writes to its own directory, `~/.local/state/xreview/runs/<YYYYMMDD-HHM
 The run directory contains:
 
 - `final.md`, the report to act on:
-  - the outcome, the reviewers, the run's start and end times, and its wall time;
-  - a warning if the latest plan's Dispositions leave out a finding, or if the final report leaves out a plan item or adds one;
+  - a brief outcome and, when relevant, a one-sentence summary of checked criteria with exceptions; unchecked criteria are not counted as met;
+  - warnings if the latest plan's Dispositions leave out a finding, or the final report leaves out or adds a plan item or omits a known blocking disagreement;
   - the drafter's final report: findings ordered by severity, each with its location, problem, fix, and any remarks; unresolved disputes; and remarks about the whole report. Remarks mark only decisions left to you. If the report turn failed, the latest plan and its suggested amendments take its place;
   - when the run didn't converge, the blocking disagreements as each reviewer stated them;
-  - resume commands.
+  - a pointer to `details.md` for the exchange, operational details, and resume commands.
 - `details.md`, how the run went:
   - the outcome, the working directory, the drafter, and the run's times;
   - the Dispositions and report warnings, if any;
@@ -124,7 +124,7 @@ Exit status: `0` converged, `2` stopped unresolved (cap or dispute), `3` a revie
 
 ### Continuing afterwards
 
-`final.md` lists a command to resume each reviewer's session, with its full review context. You can resume one to apply the plan, or to answer a question it asked. Claude sessions started this way resume from a terminal with `claude --resume`; they may not appear in the desktop app.
+`details.md` lists a command to resume each reviewer's session, with its full review context. For a verification run, see `verify-details.md`. You can resume one to apply the plan, or to answer a question it asked. Claude sessions started this way resume from a terminal with `claude --resume`; they may not appear in the desktop app.
 
 ## Verify applied changes
 
@@ -138,7 +138,7 @@ python3 ~/.pi/agent/skills/cross-review/scripts/xreview.py verify <run-dir>
 
 - **Which changes:** by default `git diff HEAD`, the uncommitted changes, plus untracked files. `--diff REF` takes a commit, compared with the working tree, or a range such as `main..topic`. The reviewers run `git diff` themselves; the prompt holds only the diffstat. For changes that aren't in Git, `--patch FILE` (or `-` for stdin) puts a patch of up to 200 KB in the prompt instead.
 - **`--cross`** adds one turn in which each reviewer confirms or rejects the other's findings and may revise its verdicts. There is no revision loop: verify reports and never re-plans.
-- **Output** goes to `<run-dir>/verify-N/`; `final.md` stays as it was. `verify.md` has a table of both reviewers' verdicts per plan item, the blocking issues, non-blocking notes, both verifications in full, and the turn table with costs. `verify.json` holds the outcome, the verdicts, and the turn log.
+- **Output** goes to `<run-dir>/verify-N/`; `final.md` stays as it was. `verify.md` summarizes how many items both reviewers mark implemented, then lists only item exceptions, current issues, disagreements, and material verification limitations. Missing verdicts are shown as not reported, not treated as success. `verify-details.md` retains the complete verdict table, full reviewer responses, session commands, and turn/cost details. `verify.json` keeps all machine-readable verdicts, including successful items, along with the outcome and turn log. A `verified` outcome means no reviewer reports a blocking issue; non-blocking gaps can still remain.
 - `--detach`, `status`, and `cancel` work as for a review; pass `status` and `cancel` the `verify-N` directory. The model, effort, tool, timeout, and extra-argument options override the run's settings.
 - A run that ended without agreement is verified against its latest plan, with a warning in `verify.md`. A run that produced no plan can't be verified.
 
@@ -168,7 +168,7 @@ The reviewers are configured for read-only work, but these controls are guardrai
 
 ## Troubleshooting
 
-- **`protocol_error`:** a reviewer didn't end its reply with a valid status block, even after one retry. When approving or confirming the plan, a status that contradicts its blocking list (`open` with nothing blocking, or `agree` with blocking items) also counts as invalid. See its reply in `turns/`.
+- **`protocol_error`:** a reviewer didn't end its reply with a valid status block, even after one retry. When approving or confirming the plan, a status that contradicts its blocking list (`open` with nothing blocking, or `agree` with blocking items) also counts as invalid. During verification, a `partial`, `deviates`, or `missing` verdict needs a matching issue entry so the concise report can explain the gap. See its reply in `turns/`.
 - **`disputed`:** the approver accepted the plan, but the drafter kept objections to it. Both positions are in `final.md`; you decide.
 - **`deviations`** (verify): at least one reviewer found a blocking difference between the changes and the plan. `verify.md` lists each reviewer's position.
 - **`error`:** an agent CLI call failed or timed out; `final.md` has the message. A failed call is retried once after 30 seconds before the run ends, but a timeout or a CLI that couldn't start is not. When one reviewer fails during a parallel phase, the other is stopped too. Check that the CLI works on its own (`claude -p "hi"`, `pi -p "hi"`).
