@@ -121,7 +121,8 @@ The run directory contains:
   - a brief outcome and, when relevant, a one-sentence summary of checked criteria with exceptions; unchecked criteria are not counted as met;
   - warnings if the latest plan's Dispositions leave out a finding, or the final report leaves out or adds a plan item or omits a known blocking disagreement;
   - the drafter's final report: findings ordered by severity, each with its location, problem, fix, and any remarks; unresolved disputes; and remarks about the whole report. Remarks mark only decisions left to you. If the report turn failed, the latest plan and its suggested amendments take its place;
-  - when the run didn't converge, the blocking disagreements as each reviewer stated them;
+  - when the run didn't converge, the blocking disagreements as each reviewer stated them, if the report leaves any of them out;
+  - when a reviewer asked you a question, the command to resume its session;
   - a pointer to `details.md` for the exchange, operational details, and resume commands.
 - `details.md`, how the run went:
   - the outcome, the working directory, the drafter, and the run's times;
@@ -139,7 +140,7 @@ Exit status: `0` converged, `2` stopped unresolved (cap or dispute), `3` a revie
 
 ### Continuing afterwards
 
-`details.md` lists a command to resume each reviewer's session, with its full review context. For a verification run, see `verify-details.md`. You can resume one to apply the plan, or to answer a question it asked. Claude sessions started this way resume from a terminal with `claude --resume`; they may not appear in the desktop app.
+`details.md` lists a command to resume each reviewer's session, with its full review context. For a verification run, see `verify-details.md`. When a reviewer asked a question, `final.md` or `verify.md` also shows the command for that reviewer. You can resume one to apply the plan, or to answer a question it asked. Claude sessions started this way resume from a terminal with `claude --resume`; they may not appear in the desktop app.
 
 ## Verify applied changes
 

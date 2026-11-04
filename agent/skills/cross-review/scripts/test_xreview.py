@@ -527,6 +527,30 @@ class OrchestratorTest(unittest.TestCase):
         )
         self.assertEqual("needs_human", outcome.result)
         self.assertNotIn("report", [entry["phase"] for entry in log.turns])
+        final = render_final(outcome, orch, log, "t")
+        self.assertIn("- Pi, independent: Which branch?\n\nAnswer by resuming the reviewer that asked:\n\n"
+                      "```bash\nresume pi\n```", final)
+        self.assertNotIn("resume claude", final)
+        details = render_details(outcome, orch, log, "t")
+        self.assertIn("Which branch?", details)
+        self.assertNotIn("Answer by resuming", details)
+
+    def test_report_covers_left_out_proposals_by_finding_id_under_any_unresolved_heading(self):
+        outcome, orch, log = self.orchestrate(
+            [reply("A-REVIEW"), reply("A-CROSS"), reply("PLAN", blocking=["B4", "U3"]),
+             reply("still object", blocking=["B4", "U3"]),
+             reply("## Findings\n\n### U3 · Major · Fix it\n\n## Unresolved disagreements\n\n"
+                   "- **U3**: both views.\n- **B4**: the left-out retry; both views.")],
+            [reply("B-REVIEW"), reply("B-CROSS"), reply("all fine", status="agree")],
+            report=True,
+        )
+        self.assertEqual("disputed", outcome.result)
+        self.assertIn("starting with its id in bold: `U3`, `B4`.", self.a.prompts[4])
+        self.assertIn("or to label an Unresolved entry", self.a.prompts[4])
+        final = render_final(outcome, orch, log, "t")
+        self.assertIn("- **B4**: the left-out retry; both views.", final)
+        self.assertNotIn("blocking disagreements are missing", final)
+        self.assertNotIn("## Blocking disagreements", final)
 
     def test_converges_after_one_revision(self):
         outcome, orch, _ = self.orchestrate(
@@ -1130,7 +1154,10 @@ class VerifierTest(unittest.TestCase):
         )
         self.assertEqual("needs_human", outcome.result)
         self.assertEqual(2, len(log.turns))
-        self.assertIn("Which branch has the changes?", render_verify(outcome, verifier, log))
+        report = render_verify(outcome, verifier, log)
+        self.assertIn("Which branch has the changes?", report)
+        self.assertIn("Answer by resuming the reviewer that asked:\n\n```bash\nresume pi\n```", report)
+        self.assertNotIn("resume claude", report)
 
     def test_report_warns_when_the_review_did_not_converge(self):
         outcome, verifier, log = self.verify(
@@ -1417,6 +1444,24 @@ class ReportOutputTest(unittest.TestCase):
         self.assertTrue(second.is_symlink())
         with self.assertRaises(FileExistsError):
             xreview.publish_report(path, "replacement", unique=False)
+        self.assertFalse(list(self.project.glob(".xreview-*.tmp")))
+
+    def test_publication_uses_the_umask_mode_and_works_without_hard_links(self):
+        expected = 0o666 & ~xreview.current_umask()
+        linked = xreview.publish_report(self.project / "linked.md", "report", unique=True)
+        self.assertEqual(expected, stat.S_IMODE(linked.stat().st_mode))
+        path = self.project / "plain.md"
+        path.write_text("original")
+        (self.project / "plain-2.md").symlink_to(self.project / "missing")
+        with mock.patch.object(xreview.os, "link", side_effect=PermissionError("no hard links")):
+            saved = xreview.publish_report(path, "report", unique=True)
+            with self.assertRaises(FileExistsError):
+                xreview.publish_report(path, "replacement", unique=False)
+        self.assertEqual(self.project / "plain-3.md", saved)
+        self.assertEqual("report", saved.read_text())
+        self.assertEqual(expected, stat.S_IMODE(saved.stat().st_mode))
+        self.assertEqual("original", path.read_text())
+        self.assertTrue((self.project / "plain-2.md").is_symlink())
         self.assertFalse(list(self.project.glob(".xreview-*.tmp")))
 
     def finish(self):

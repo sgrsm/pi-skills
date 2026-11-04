@@ -202,8 +202,9 @@ def report_items(report: str) -> set[str]:
 
 
 def report_section(report: str, title: str) -> str:
-    """The body of a top-level report section, excluding the following section."""
-    match = re.search(r"^##[ \t]+" + re.escape(title) + r"[ \t]*\n(.*?)(?=^##[ \t]|\Z)",
+    """The body of a top-level report section, excluding the following section.
+    The heading may continue after the title, as in "## Unresolved disagreements"."""
+    match = re.search(r"^##[ \t]+" + re.escape(title) + r"\b[^\n]*\n(.*?)(?=^##[ \t]|\Z)",
                       strip_status(report), re.MULTILINE | re.DOTALL | re.IGNORECASE)
     return match.group(1).strip() if match else ""
 
@@ -387,7 +388,7 @@ $unresolved
 
 Only decisions of the same kind that concern the whole report rather than one item, such as whether a change is worth making at all. Leave the section out if there are none.
 
-Don't describe how the review went: no turns, phases, finding ids such as A1 or B2, position changes, or who proposed what, except to attribute the positions in a remark. End with the status block, with status `agree` and nothing blocking.
+Don't describe how the review went: no turns, phases, finding ids such as A1 or B2, position changes, or who proposed what, except to attribute the positions in a remark or to label an Unresolved entry with the id given above. End with the status block, with status `agree` and nothing blocking.
 
 <peer_message from="Reviewer $peer" phase="last response">
 $peer_text
@@ -402,11 +403,11 @@ SETTLED = {
                           "blocking objections to your latest plan still open."),
 }
 
-UNRESOLVED_SECTION = """
+UNRESOLVED_SECTION = Template("""
 ## Unresolved
 
-Each disagreement that still blocks the plan: the plan item it concerns, and both reviewers' positions, each stated as its reviewer would state it. The human decides these. State each disagreement once, here rather than repeating it in the findings.
-"""
+One entry per item that still blocks the plan, starting with its id in bold: $items. A finding id here marks a proposal left out of the plan. In each entry, say which plan item it concerns or what the left-out proposal would change, then give both reviewers' positions, each stated as its reviewer would state it. The human decides these. State each disagreement once, here rather than repeating it in the findings.
+""")
 
 VERIFY = Template("""\
 # Your task: verify the applied changes
@@ -902,10 +903,11 @@ class Orchestrator(Exchange):
     def _report(self, outcome: Outcome) -> None:
         """Have the drafter turn the settled plan into the final report. A failed
         report leaves the outcome as it was, and final.md shows the plan instead."""
+        open_items = ", ".join(f"`{item}`" for item in self.open_positions()) or "none recorded"
         try:
             self.report = self._turn(self.drafter, "report", REPORT.substitute(
                 settled=SETTLED[outcome.result].substitute(peer=self.ratifier),
-                unresolved="" if outcome.result == "converged" else UNRESOLVED_SECTION,
+                unresolved="" if outcome.result == "converged" else UNRESOLVED_SECTION.substitute(items=open_items),
                 reporting=REPORTING_GUIDANCE, locations=LOCATION_GUIDANCE,
                 peer=self.ratifier, peer_text=relay(self.approval.text)))
         except (AgentError, ProtocolError) as error:
@@ -978,6 +980,12 @@ class Orchestrator(Exchange):
         self.drafter_last = confirmation
         result = "converged" if confirmation.status.agrees else "disputed"
         return Outcome(result, approval_turns=self.approval_turns)
+
+    def open_positions(self) -> dict[str, list[str]]:
+        """The blocking positions left when the plan settled, by item, in id order;
+        the final report's Unresolved section must cover each of these items."""
+        positions = positions_by_item((self.approval, self.drafter_last))
+        return {item: positions[item] for item in sorted(positions, key=item_order)}
 
     def _protocol(self, label: str) -> str:
         return PROTOCOL.substitute(me=label, peer=other(label), cwd=self.cwd, peer_status=PEER_STATUS_TAG,
@@ -1118,12 +1126,19 @@ def named(text: str, exchange: Exchange) -> str:
     return REVIEWER_RE.sub(lambda match: reviewer(exchange, match.group(1)), text)
 
 
-def questions(exchange: Exchange, outcome: Outcome) -> list[str]:
+def questions(exchange: Exchange, outcome: Outcome, *, resume: bool = False) -> list[str]:
+    """The reviewers' questions; with `resume`, also how to answer them, for the
+    concise reports, which otherwise leave resume commands to the details."""
     if outcome.result != "needs_human":
         return []
-    return ["## Your input needed", "",
-            *(f"- {reviewer(exchange, r.label)}, {r.phase}: {r.status.question}"
-              for r in exchange.history if r.status.status == "needs_human"), ""]
+    asking = [r for r in exchange.history if r.status.status == "needs_human"]
+    lines = ["## Your input needed", "",
+             *(f"- {reviewer(exchange, r.label)}, {r.phase}: {r.status.question}" for r in asking), ""]
+    if resume:
+        lines += ["Answer by resuming the reviewer that asked:", ""]
+        for label in sorted({r.label for r in asking}):
+            lines += ["```bash", exchange.agents[label].resume_hint(), "```", ""]
+    return lines
 
 
 def positions_by_item(sources) -> dict[str, list[str]]:
@@ -1256,7 +1271,7 @@ def render_final(outcome: Outcome, orch: Orchestrator, log: RunLog, title: str,
     for warning in (disposition_warning(orch), report_warning(orch, artifact_dir)):
         if warning:
             lines += [warning, ""]
-    lines += questions(orch, outcome)
+    lines += questions(orch, outcome, resume=True)
 
     plan = orch.plan
     if orch.report is not None:
@@ -1272,7 +1287,7 @@ def render_final(outcome: Outcome, orch: Orchestrator, log: RunLog, title: str,
 
     if outcome.result != "converged" and plan is not None:
         reported = report_section(orch.report.text, "Unresolved") if orch.report else ""
-        unresolved = {item: positions for item, positions in positions_by_item((orch.approval, orch.drafter_last)).items()
+        unresolved = {item: positions for item, positions in orch.open_positions().items()
                       if not re.search(r"\b" + re.escape(item) + r"\b", reported, re.IGNORECASE)}
         if unresolved:
             if orch.report:
@@ -1405,7 +1420,7 @@ def render_verify(outcome: Outcome, verifier: Verifier, log: RunLog, ended: dt.d
              f"Changes: {verifier.summary}", ""]
     if verifier.plan.result != "converged":
         lines += [f"> **Warning:** the review ended as {verifier.plan.result}, so the reviewers did not both accept this plan.", ""]
-    lines += questions(verifier, outcome)
+    lines += questions(verifier, outcome, resume=True)
 
     verdicts, items = verifier.verdicts(), verification_items(verifier)
     implemented = sum(all(verdicts[label].get(item) == "implemented" for label in LABELS) for item in items)
@@ -1530,22 +1545,50 @@ def report_destination(root: Path, run_dir: Path, stem: str, override: str | Non
     return path
 
 
+def current_umask() -> int:
+    mask = os.umask(0o022)
+    os.umask(mask)
+    return mask
+
+
+def create_exclusive(path: Path, data: bytes, mode: int) -> None:
+    """Create `path` and write `data` to it, failing if anything, even a dangling symlink, is there."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def publish_report(path: Path, text: str, *, unique: bool) -> Path:
-    """Publish complete UTF-8 content without replacing an existing file or symlink."""
+    """Publish complete UTF-8 content without replacing an existing file or symlink.
+    The report is hard-linked into place from a complete temporary file; on a file
+    system without hard links, it is created exclusively and written in place."""
+    data, mode = text.encode("utf-8"), 0o666 & ~current_umask()
     fd, temporary = tempfile.mkstemp(prefix=".xreview-", suffix=".tmp", dir=path.parent)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(text)
-        candidate, number = path, 1
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), mode)  # mkstemp creates 0600; the link keeps the temporary's mode
+            stream.write(data)
+        candidate, number, hard_links = path, 1, True
         while True:
             try:
-                os.link(temporary, candidate)
+                if hard_links:
+                    os.link(temporary, candidate)
+                else:
+                    create_exclusive(candidate, data, mode)
                 return candidate
             except FileExistsError:
                 if not unique:
                     raise
                 number += 1
                 candidate = path.with_name(f"{path.stem}-{number}{path.suffix}")
+            except OSError:
+                if not hard_links:
+                    raise
+                hard_links = False  # retry this candidate without a hard link
     finally:
         Path(temporary).unlink()
 
