@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="860" viewBox="0 0 680 860" role="img" aria-labelledby="title desc">
+<title id="title">Cross-review orchestration flow</title>
+<desc id="desc">The host agent launches xreview.py, which relays every prompt and reply between Claude (reviewer A, drafter) and Pi (reviewer B, approver): independent review and cross-examination in parallel, then draft, approval, a revise loop capped at three approvals, an optional confirm turn, and the final report, which the host agent reads.</desc>
+<style>
+text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; dominant-baseline: central; text-anchor: middle; }
+.t { font-size: 14px; font-weight: 600; }
+.s { font-size: 12px; font-weight: 400; }
+rect { stroke-width: 1; }
+.bg { fill: #FFFFFF; stroke: #D3D1C7; }
+.step rect { fill: #FAFAF7; stroke: #B4B2A9; } .step .t { fill: #2C2C2A; } .step .s { fill: #5F5E5A; }
+.hub rect { fill: #F1EFE8; stroke: #5F5E5A; } .hub .t { fill: #444441; } .hub .s { fill: #5F5E5A; }
+.claude rect { fill: #EEEDFE; stroke: #534AB7; } .claude .t { fill: #3C3489; } .claude .s { fill: #534AB7; }
+.pi rect { fill: #E1F5EE; stroke: #0F6E56; } .pi .t { fill: #085041; } .pi .s { fill: #0F6E56; }
+.arr, .head { fill: none; stroke: #888780; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+@media (prefers-color-scheme: dark) {
+  .bg { fill: #1E1E1C; stroke: #444441; }
+  .step rect { fill: #2C2C2A; stroke: #5F5E5A; } .step .t { fill: #F1EFE8; } .step .s { fill: #B4B2A9; }
+  .hub rect { fill: #444441; stroke: #B4B2A9; } .hub .t { fill: #F1EFE8; } .hub .s { fill: #D3D1C7; }
+  .claude rect { fill: #3C3489; stroke: #AFA9EC; } .claude .t { fill: #EEEDFE; } .claude .s { fill: #CECBF6; }
+  .pi rect { fill: #085041; stroke: #5DCAA5; } .pi .t { fill: #E1F5EE; } .pi .s { fill: #9FE1CB; }
+  .arr, .head { stroke: #B4B2A9; }
+}
+</style>
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="head" d="M2 1L8 5L2 9"/></marker>
+</defs>
+<rect class="bg" x="0.5" y="0.5" width="679" height="859" rx="12"/>
+
+<g class="step"><rect x="245" y="20" width="190" height="56" rx="8"/>
+<text class="t" x="340" y="38">Host agent</text><text class="s" x="340" y="56">Writes brief, launches</text></g>
+<line class="arr" x1="340" y1="76" x2="340" y2="106" marker-end="url(#arrow)"/>
+
+<g class="claude"><rect x="40" y="110" width="170" height="56" rx="8"/>
+<text class="t" x="125" y="128">Claude</text><text class="s" x="125" y="146">Reviewer A, drafter</text></g>
+<g class="hub"><rect x="245" y="110" width="190" height="56" rx="8"/>
+<text class="t" x="340" y="128">xreview.py</text><text class="s" x="340" y="146">Relays every message</text></g>
+<g class="pi"><rect x="470" y="110" width="170" height="56" rx="8"/>
+<text class="t" x="555" y="128">Pi</text><text class="s" x="555" y="146">Reviewer B, approver</text></g>
+<line class="arr" x1="340" y1="166" x2="340" y2="188" marker-end="url(#arrow)"/>
+
+<g class="claude"><rect x="40" y="190" width="170" height="56" rx="8"/>
+<text class="t" x="125" y="208">Reviews target</text><text class="s" x="125" y="226">Findings A1, A2, …</text></g>
+<g class="step"><rect x="245" y="190" width="190" height="56" rx="8"/>
+<text class="t" x="340" y="208">Independent review</text><text class="s" x="340" y="226">Brief to both, parallel</text></g>
+<g class="pi"><rect x="470" y="190" width="170" height="56" rx="8"/>
+<text class="t" x="555" y="208">Reviews target</text><text class="s" x="555" y="226">Findings B1, B2, …</text></g>
+<line class="arr" x1="243" y1="211" x2="213" y2="211" marker-end="url(#arrow)"/>
+<line class="arr" x1="212" y1="225" x2="242" y2="225" marker-end="url(#arrow)"/>
+<line class="arr" x1="437" y1="211" x2="467" y2="211" marker-end="url(#arrow)"/>
+<line class="arr" x1="468" y1="225" x2="438" y2="225" marker-end="url(#arrow)"/>
+<line class="arr" x1="340" y1="246" x2="340" y2="272" marker-end="url(#arrow)"/>
+
+<g class="claude"><rect x="40" y="274" width="170" height="56" rx="8"/>
+<text class="t" x="125" y="292">Judges B's review</text><text class="s" x="125" y="310">Accepts or rejects</text></g>
+<g class="step"><rect x="245" y="274" width="190" height="56" rx="8"/>
+<text class="t" x="340" y="292">Cross-examination</text><text class="s" x="340" y="310">Swaps reviews, parallel</text></g>
+<g class="pi"><rect x="470" y="274" width="170" height="56" rx="8"/>
+<text class="t" x="555" y="292">Judges A's review</text><text class="s" x="555" y="310">Accepts or rejects</text></g>
+<line class="arr" x1="243" y1="295" x2="213" y2="295" marker-end="url(#arrow)"/>
+<line class="arr" x1="212" y1="309" x2="242" y2="309" marker-end="url(#arrow)"/>
+<line class="arr" x1="437" y1="295" x2="467" y2="295" marker-end="url(#arrow)"/>
+<line class="arr" x1="468" y1="309" x2="438" y2="309" marker-end="url(#arrow)"/>
+<line class="arr" x1="340" y1="330" x2="340" y2="356" marker-end="url(#arrow)"/>
+
+<g class="claude"><rect x="40" y="358" width="170" height="56" rx="8"/>
+<text class="t" x="125" y="376">Drafts the plan</text><text class="s" x="125" y="394">U1, U2, …, Dispositions</text></g>
+<g class="step"><rect x="245" y="358" width="190" height="56" rx="8"/>
+<text class="t" x="340" y="376">Draft</text><text class="s" x="340" y="394">Relays B's cross-exam</text></g>
+<line class="arr" x1="243" y1="379" x2="213" y2="379" marker-end="url(#arrow)"/>
+<line class="arr" x1="212" y1="393" x2="242" y2="393" marker-end="url(#arrow)"/>
+<line class="arr" x1="340" y1="414" x2="340" y2="440" marker-end="url(#arrow)"/>
+
+<g class="step"><rect x="245" y="442" width="190" height="56" rx="8"/>
+<text class="t" x="340" y="460">Approval</text><text class="s" x="340" y="478">Relays plan, A's cross</text></g>
+<g class="pi"><rect x="470" y="442" width="170" height="56" rx="8"/>
+<text class="t" x="555" y="460">Reviews the plan</text><text class="s" x="555" y="478">Approves or objects</text></g>
+<line class="arr" x1="437" y1="463" x2="467" y2="463" marker-end="url(#arrow)"/>
+<line class="arr" x1="468" y1="477" x2="438" y2="477" marker-end="url(#arrow)"/>
+<line class="arr" x1="340" y1="498" x2="340" y2="524" marker-end="url(#arrow)"/>
+
+<g class="claude"><rect x="40" y="526" width="170" height="56" rx="8"/>
+<text class="t" x="125" y="544">Revises the plan</text><text class="s" x="125" y="562">Answers objections</text></g>
+<g class="step"><rect x="245" y="526" width="190" height="56" rx="8"/>
+<text class="t" x="340" y="544">Revise, if B objects</text><text class="s" x="340" y="562">Back to approval, cap 3</text></g>
+<line class="arr" x1="243" y1="547" x2="213" y2="547" marker-end="url(#arrow)"/>
+<line class="arr" x1="212" y1="561" x2="242" y2="561" marker-end="url(#arrow)"/>
+<line class="arr" x1="340" y1="582" x2="340" y2="608" marker-end="url(#arrow)"/>
+
+<g class="claude"><rect x="40" y="610" width="170" height="56" rx="8"/>
+<text class="t" x="125" y="628">Confirms the plan</text><text class="s" x="125" y="646">Or keeps objections</text></g>
+<g class="step"><rect x="245" y="610" width="190" height="56" rx="8"/>
+<text class="t" x="340" y="628">Confirm</text><text class="s" x="340" y="646">Only if A still objects</text></g>
+<line class="arr" x1="243" y1="631" x2="213" y2="631" marker-end="url(#arrow)"/>
+<line class="arr" x1="212" y1="645" x2="242" y2="645" marker-end="url(#arrow)"/>
+<line class="arr" x1="340" y1="666" x2="340" y2="692" marker-end="url(#arrow)"/>
+
+<g class="claude"><rect x="40" y="694" width="170" height="56" rx="8"/>
+<text class="t" x="125" y="712">Writes final.md</text><text class="s" x="125" y="730">Findings by severity</text></g>
+<g class="step"><rect x="245" y="694" width="190" height="56" rx="8"/>
+<text class="t" x="340" y="712">Report</text><text class="s" x="340" y="730">Once the plan settles</text></g>
+<line class="arr" x1="243" y1="715" x2="213" y2="715" marker-end="url(#arrow)"/>
+<line class="arr" x1="212" y1="729" x2="242" y2="729" marker-end="url(#arrow)"/>
+<line class="arr" x1="340" y1="750" x2="340" y2="780" marker-end="url(#arrow)"/>
+
+<g class="step"><rect x="245" y="782" width="190" height="56" rx="8"/>
+<text class="t" x="340" y="800">Host agent</text><text class="s" x="340" y="818">Reads final.md, reports</text></g>
+</svg>
