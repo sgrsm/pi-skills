@@ -1,6 +1,7 @@
 """Tests for xreview. Run from this directory: python3 -m unittest test_xreview"""
 
 import datetime as dt
+import hashlib
 import io
 import json
 import os
@@ -400,6 +401,7 @@ class OrchestratorTest(unittest.TestCase):
         a_prompts, b_prompts = self.a.prompts, self.b.prompts
         self.assertIn("Reviewer A", a_prompts[0])
         self.assertIn("Review SKILL.md.", b_prompts[0])
+        self.assertIn("Do not consult earlier review reports", b_prompts[0])
         self.assertNotIn("A-REVIEW", b_prompts[0])
         self.assertIn("B-REVIEW", a_prompts[1])
         self.assertIn("A-REVIEW", b_prompts[1])
@@ -450,6 +452,8 @@ class OrchestratorTest(unittest.TestCase):
                       "- **Remarks:** Pi rates it Moderate; Claude (me) rates it Major.", final)
         self.assertNotRegex(final, r"Reviewer [AB]")
         self.assertIn("`details.md`", final)
+        copied = render_final(outcome, orch, log, "t", artifact_dir=log.dir.resolve())
+        self.assertIn(f"`{log.dir.resolve() / 'details.md'}`", copied)
         for noise in ("A-PLAN", "B-OK", "note U1", "## Turns", "Position changes", "```xreview-status",
                       "resume claude", "Started", "approval turn"):
             self.assertNotIn(noise, final)
@@ -924,6 +928,8 @@ class VerifierTest(unittest.TestCase):
         self.assertIn("| U3 | missing | not reported |", report)
         self.assertIn("- **U3** (Claude): note U3", report)
         self.assertIn("`verify-details.md`", report)
+        copied = render_verify(outcome, verifier, log, artifact_dir=log.dir.resolve())
+        self.assertIn(f"`{log.dir.resolve() / 'verify-details.md'}`", copied)
         for noise in ("- Review run:", "A-CHECK", "B-CHECK", "## Sessions", "## Turns", "turn 1", "Started"):
             self.assertNotIn(noise, report)
         self.assertIn("some verdicts were not reported", report)
@@ -1309,6 +1315,237 @@ print((here / "reply").read_text())
 """
 
 
+class ReportOutputTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.project, self.run = self.root / "project", self.root / "run"
+        self.project.mkdir()
+
+    def test_project_root_uses_git_top_level_or_non_git_cwd(self):
+        self.assertEqual(self.project, xreview.project_root(self.project))
+        repo = self.root / "repo"
+        git_repo(repo)
+        nested = repo / "src"
+        nested.mkdir()
+        self.assertEqual(repo, xreview.project_root(nested))
+        failure = subprocess.CompletedProcess([], 128, "", "fatal: detected dubious ownership")
+        with mock.patch.object(xreview.subprocess, "run", return_value=failure):
+            with self.assertRaisesRegex(SystemExit, "project root"):
+                xreview.project_root(nested)
+
+    def test_nested_review_cannot_put_run_artifacts_elsewhere_in_the_project(self):
+        repo = self.root / "repo"
+        git_repo(repo)
+        nested = repo / "src"
+        nested.mkdir()
+        args = xreview.build_parser().parse_args([
+            "review", "--brief-text", "Review x.", "--cwd", str(nested), "--run-dir", str(repo / "runs")])
+        with mock.patch.object(xreview, "launch", return_value=None) as launch:
+            with self.assertRaisesRegex(SystemExit, "outside.*project"):
+                xreview.review(args)
+        launch.assert_not_called()
+        self.assertFalse((repo / "runs").exists())
+
+    def test_default_run_directory_is_resolved_before_the_project_guard(self):
+        repo = self.root / "repo"
+        git_repo(repo)
+        link = self.root / "state-link"
+        link.symlink_to(repo, target_is_directory=True)
+        relative = Path(os.path.relpath(repo / "relative-runs", Path.cwd()))
+        args = xreview.build_parser().parse_args(["review", "--brief-text", "Review x.", "--cwd", str(repo)])
+        for default in (relative, link / "symlink-runs"):
+            with self.subTest(default=str(default)), mock.patch.object(xreview, "DEFAULT_RUNS_DIR", default), \
+                    mock.patch.object(xreview, "launch", return_value=None) as launch:
+                with self.assertRaisesRegex(SystemExit, "outside.*project"):
+                    xreview.review(args)
+                launch.assert_not_called()
+
+    def test_legacy_in_project_runs_get_a_migration_diagnostic(self):
+        repo = self.root / "repo"
+        git_repo(repo)
+        nested, legacy = repo / "src", repo / "review-logs"
+        nested.mkdir()
+        turns = [{"seq": 5, "label": "A", "phase": "draft", "status": "open"}]
+        write_run(legacy, nested, turns, reviewers=RECORDED, plans={(5, "A", "draft"): reply("### U1 · Fix")})
+        with self.assertRaisesRegex(SystemExit, "move.*run directory.*outside"):
+            xreview.main(["verify", str(legacy)])
+        self.assertTrue((legacy / "run.json").exists())
+        self.assertEqual([], xreview.verify_dirs(legacy))
+
+    def test_invalid_verify_destination_does_not_create_a_verification_directory(self):
+        turns = [{"seq": 5, "label": "A", "phase": "draft", "status": "open"}]
+        write_run(self.run, self.project, turns, reviewers=RECORDED,
+                  plans={(5, "A", "draft"): reply("### U1 · Fix")})
+        patch = self.root / "change.patch"
+        patch.write_text("+fix\n")
+        existing = self.project / "existing.md"
+        existing.write_text("original")
+        for destination in (existing, self.project / "missing" / "report.md"):
+            with self.subTest(destination=str(destination)), mock.patch.object(xreview, "launch", return_value=None) as launch:
+                with self.assertRaises(SystemExit):
+                    xreview.main(["verify", str(self.run), "--patch", str(patch), "--report-path", str(destination)])
+                launch.assert_not_called()
+                self.assertEqual([], xreview.verify_dirs(self.run))
+
+    def test_override_is_project_relative_and_must_be_new_and_outside_run_artifacts(self):
+        path = xreview.report_destination(self.project, self.run, "cross-review-run", "report.md")
+        self.assertEqual(self.project / "report.md", path)
+        path.write_text("keep me")
+        with self.assertRaisesRegex(SystemExit, "already exists"):
+            xreview.report_destination(self.project, self.run, "unused", "report.md")
+        dangling = self.project / "link.md"
+        dangling.symlink_to(self.project / "missing")
+        with self.assertRaisesRegex(SystemExit, "already exists"):
+            xreview.report_destination(self.project, self.run, "unused", str(dangling))
+        with self.assertRaisesRegex(SystemExit, "outside.*run directory"):
+            xreview.report_destination(self.project, self.run, "unused", str(self.run / "final.md"))
+        with self.assertRaisesRegex(SystemExit, "parent directory"):
+            xreview.report_destination(self.project, self.run, "unused", "missing/report.md")
+        self.assertEqual("keep me", path.read_text())
+
+    def test_publication_never_overwrites_existing_files_or_symlinks(self):
+        path = self.project / "report.md"
+        path.write_text("original")
+        second = self.project / "report-2.md"
+        second.symlink_to(self.project / "missing")
+        saved = xreview.publish_report(path, "completed report", unique=True)
+        self.assertEqual(self.project / "report-3.md", saved)
+        self.assertEqual("completed report", saved.read_text())
+        self.assertEqual("original", path.read_text())
+        self.assertTrue(second.is_symlink())
+        with self.assertRaises(FileExistsError):
+            xreview.publish_report(path, "replacement", unique=False)
+        self.assertFalse(list(self.project.glob(".xreview-*.tmp")))
+
+    def finish(self):
+        log = RunLog(self.run)
+        return xreview.save_completed_report(
+            log, "final.md", "run.json", {"outcome": {"result": "converged"}},
+            "canonical report", "copied report", self.project / "report.md", unique=True,
+            echo=lambda _: None)
+
+    def test_publication_happens_before_completion_marker_and_status_reports_saved_path(self):
+        original = xreview.publish_report
+        def publish(*args, **kwargs):
+            self.assertFalse((self.run / "final.md").exists())
+            return original(*args, **kwargs)
+        with mock.patch.object(xreview, "publish_report", side_effect=publish):
+            saved, ok = self.finish()
+        self.assertTrue(ok)
+        self.assertEqual("copied report", saved.read_text())
+        self.assertEqual("canonical report", (self.run / "final.md").read_text())
+        text, state = run_status(self.run)
+        self.assertEqual("finished", state)
+        self.assertIn(str(saved), text)
+        record = json.loads((self.run / "run.json").read_text())
+        self.assertEqual(hashlib.sha256(b"copied report").hexdigest(), record["report_output"]["sha256"])
+
+    def test_failed_publication_preserves_report_and_fails_status(self):
+        with mock.patch.object(xreview, "publish_report", side_effect=PermissionError("read-only destination")):
+            saved, ok = self.finish()
+        self.assertFalse(ok)
+        self.assertEqual(self.run / "final.md", saved)
+        self.assertIn("canonical report", saved.read_text())
+        self.assertIn("could not save report", saved.read_text())
+        text, state = run_status(self.run)
+        self.assertEqual("report_error", state)
+        self.assertIn("read-only destination", text)
+        self.assertIn(str(saved), text)
+        with mock.patch("sys.stdout", new=io.StringIO()):
+            self.assertEqual(1, xreview.main(["status", str(self.run)]))
+        record = json.loads((self.run / "run.json").read_text())
+        self.assertEqual("converged", record["outcome"]["result"])
+
+    def test_review_and_verify_return_an_error_when_post_run_publication_fails(self):
+        turns = [{"seq": 5, "label": "A", "phase": "draft", "status": "open"}]
+        write_run(self.run, self.project, turns, reviewers=RECORDED,
+                  plans={(5, "A", "draft"): reply("### U1 · Fix")})
+        patch = self.root / "change.patch"
+        patch.write_text("+fix\n")
+        cases = [
+            (["review", "--brief-text", "Review x.", "--cwd", str(self.project),
+              "--run-dir", str(self.root / "new-run")], self.root / "new-run", "final.md", "converged"),
+            (["verify", str(self.run), "--patch", str(patch)], self.run / "verify-1", "verify.md", "verified"),
+        ]
+        for args, directory, report_name, result in cases:
+            with self.subTest(command=args[0]), mock.patch.object(xreview, "launch", return_value=lambda _: None), \
+                    mock.patch.object(xreview, "run_to_end", return_value=(xreview.Outcome(result), dt.datetime.now())), \
+                    mock.patch.object(xreview, "publish_report", side_effect=PermissionError("not writable")), \
+                    mock.patch("sys.stdout", new=io.StringIO()):
+                self.assertEqual(xreview.EXIT_ERROR, xreview.main(args))
+            self.assertTrue((directory / report_name).is_file())
+            self.assertEqual("report_error", run_status(directory)[1])
+
+    def test_detached_review_publishes_before_status_reports_finished(self):
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        for name, code in (("claude", FAKE_CLAUDE), ("pi", FAKE_PI)):
+            (bin_dir / name).write_text(f"#!{sys.executable}\n{code}")
+            (bin_dir / name).chmod(0o755)
+        (bin_dir / "reply").write_text(reply("## Findings\n### U1 · Moderate · Fix", status="agree"))
+        env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+        proc = subprocess.run([sys.executable, str(SCRIPT), "review", "--brief-text", "Review x.",
+                               "--cwd", str(self.project), "--run-dir", str(self.run), "--detach"],
+                              cwd=self.root, env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        self.assertIn("running in the background", proc.stdout)
+        self.assertTrue(wait_until(lambda: (self.run / "final.md").is_file(), timeout=10))
+        saved = self.project / "cross-review-run.md"
+        self.assertTrue(saved.is_file())
+        text, state = run_status(self.run)
+        self.assertEqual("finished", state)
+        self.assertIn(str(saved), text)
+
+    def test_untracked_special_names_are_decoded_losslessly_and_displayed_safely(self):
+        repo = self.root / "repo"
+        git_repo(repo)
+        (repo / "a.txt").write_text("changed\n")
+        names = ["отчёт.md", "notes\nname.md"]
+        for name in names:
+            (repo / name).write_text("untracked")
+        prompt, summary = xreview.diff_changes(repo, "HEAD")
+        self.assertIn("`отчёт.md`", prompt)
+        self.assertIn(json.dumps(names[1]), prompt)
+        self.assertIn("2 untracked files", summary)
+        prompt.encode("utf-8")
+        # Some filesystems reject non-UTF-8 names; exercise their display without creating one.
+        undecodable = os.fsdecode(b"bad-\xff.md")
+        escaped = xreview.path_reference(undecodable)
+        self.assertIn(json.dumps(undecodable), escaped)
+        escaped.encode("utf-8")
+
+    def test_only_unchanged_recorded_report_copies_are_excluded_from_verification(self):
+        repo = self.root / "repo"
+        git_repo(repo)
+        (repo / "a.txt").write_text("changed\n")
+        generated = repo / "cross-review-отчёт.md"
+        generated.write_text("generated report")
+        (repo / "cross-review-user-notes.md").write_text("user authored")
+        run = {"report_output": {"path": str(generated), "sha256": hashlib.sha256(generated.read_bytes()).hexdigest()}}
+        self.run.mkdir()
+        earlier = self.run / "verify-1"
+        earlier.mkdir()
+        newline_path = repo / "report\nname.md"
+        newline_path.write_text("generated report")
+        (earlier / "verify.json").write_text(json.dumps({"report_output": {
+            "path": str(newline_path), "sha256": hashlib.sha256(newline_path.read_bytes()).hexdigest()}}))
+        excluded = xreview.unchanged_report_outputs(self.run, run)
+        prompt, summary = xreview.diff_changes(repo, "HEAD", excluded=excluded)
+        self.assertIn("generated reports", prompt)
+        self.assertNotIn("- `cross-review-отчёт.md`", prompt)
+        self.assertIn("- `cross-review-user-notes.md`", prompt)
+        self.assertIn("1 untracked file", summary)
+        generated.write_text("user edited the report")
+        self.assertNotIn(generated, xreview.unchanged_report_outputs(self.run, run))
+        (repo / "a.txt").write_text("one\n")
+        (repo / "cross-review-user-notes.md").unlink()
+        generated.write_text("generated report")
+        with self.assertRaisesRegex(SystemExit, "shows no changes"):
+            xreview.diff_changes(repo, "HEAD", excluded=xreview.unchanged_report_outputs(self.run, run))
+
+
 class VerifyEndToEndTest(unittest.TestCase):
     def test_verify_resumes_both_sessions_and_writes_a_report(self):
         """With fake claude and pi CLIs that record their arguments and reply with verdicts."""
@@ -1329,11 +1566,14 @@ class VerifyEndToEndTest(unittest.TestCase):
 
         env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
         proc = subprocess.run([sys.executable, str(SCRIPT), "verify", str(run_dir), "--diff", "HEAD"],
-                              env=env, capture_output=True, text=True, timeout=60)
+                              cwd=root, env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(xreview.EXIT_CONVERGED, proc.returncode, proc.stderr)
-        report_path = run_dir / "verify-1" / "verify.md"
+        report_path = repo / "cross-review-run-verify-1.md"
         self.assertEqual(str(report_path), proc.stdout.strip())
         report = report_path.read_text()
+        self.assertTrue((run_dir / "verify-1" / "verify.md").is_file())
+        self.assertIn(f"`{run_dir / 'verify-1' / 'verify-details.md'}`", report)
+        self.assertFalse((repo / "verify-details.md").exists())
         self.assertIn("**Verified.**", report)
         self.assertIn("Both reviewers mark 1 of 1 plan items implemented.", report)
         self.assertNotIn("| U1 | implemented | implemented |", report)
@@ -1353,6 +1593,37 @@ class VerifyEndToEndTest(unittest.TestCase):
         record = json.loads((run_dir / "verify-1" / "verify.json").read_text())
         self.assertEqual({"A": {"U1": "implemented"}, "B": {"U1": "implemented"}}, record["verdicts"])
         self.assertEqual(0.5, next(turn for turn in record["turns"] if turn["label"] == "A")["cost_usd"])
+        self.assertEqual(str(report_path), record["report_output"]["path"])
+
+        override = root / "custom-verification.md"
+        proc = subprocess.run([sys.executable, str(SCRIPT), "verify", str(run_dir), "--report-path", str(override)],
+                              cwd=root, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(xreview.EXIT_CONVERGED, proc.returncode, proc.stderr)
+        self.assertEqual(str(override), proc.stdout.strip())
+        self.assertTrue(override.is_file())
+        prompt = next((run_dir / "verify-2" / "turns").glob("*-B-verify.prompt.md")).read_text()
+        self.assertIn("generated reports", prompt)
+        self.assertNotIn("- `cross-review-run-verify-1.md`", prompt)
+
+        (bin_dir / "reply").write_text(reply("## Findings\n\n### U1 · Moderate · Fix x", status="agree"))
+        review_run = root / "review-run"
+        review_cmd = [sys.executable, str(SCRIPT), "review", "--cwd", str(repo), "--brief-text", "Review x.",
+                      "--run-dir", str(review_run)]
+        proc = subprocess.run(review_cmd, cwd=root, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(xreview.EXIT_CONVERGED, proc.returncode, proc.stderr)
+        copied_review = repo / "cross-review-review-run.md"
+        self.assertEqual(str(copied_review), proc.stdout.strip())
+        self.assertIn(f"`{review_run / 'details.md'}`", copied_review.read_text())
+        self.assertFalse((repo / "details.md").exists())
+        self.assertTrue((review_run / "turns").is_dir())
+
+        before = copied_review.read_text()
+        proc = subprocess.run([*review_cmd, "--run-dir", str(root / "another-run"),
+                               "--report-path", str(copied_review)],
+                              cwd=root, env=env, capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(0, proc.returncode)
+        self.assertIn("already exists", proc.stderr)
+        self.assertEqual(before, copied_review.read_text())
 
 
 class BriefTest(unittest.TestCase):

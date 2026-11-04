@@ -1,6 +1,6 @@
 # cross-review (prototype)
 
-Has Claude Code and Pi review the same target independently, cross-examine each other's reviews, and converge on one plan, so you don't relay their verdicts by hand. You get a single `final.md`: a consolidated report of the findings, ordered by severity, each with its fix, plus remarks wherever the reviewers left a decision to you. Satisfied criteria are summarized briefly, not listed one by one; details focus on problems, gaps, and decisions. Evidence uses file paths plus code symbols such as `Class.method` or document headings, not line numbers. How the reviewers got there is in `details.md`. Once the plan is applied, `verify` has both reviewers check the changes against it.
+Has Claude Code and Pi review the same target independently, cross-examine each other's reviews, and converge on one plan, so you don't relay their verdicts by hand. You get a consolidated report of the findings, ordered by severity, each with its fix, plus remarks wherever the reviewers left a decision to you. Satisfied criteria are summarized briefly, not listed one by one; details focus on problems, gaps, and decisions. Evidence uses file paths plus code symbols such as `Class.method` or document headings, not line numbers. How the reviewers got there is in `details.md`. Once the plan is applied, `verify` has both reviewers check the changes against it.
 
 Use it when you want two independent perspectives on the same target, such as a code or skill review, and an agreed way forward. The skill is shared: Pi loads it from here, and Claude Code through the `~/.claude/skills/cross-review` symlink.
 
@@ -19,6 +19,7 @@ In the conversation, Claude is "Reviewer A" and Pi is "Reviewer B"; neither is t
 ## Requirements
 
 - `claude` and `pi` on `PATH`, both signed in
+- Git on `PATH`, for project-root discovery and diff verification
 - Python 3.10 or newer
 
 ## Ask an agent
@@ -65,7 +66,7 @@ python3 ~/.pi/agent/skills/cross-review/scripts/xreview.py review --brief brief.
 
 Run both reviewers in the repository that owns the target. For shared skills, that's `~/.pi`, so both cite the same paths. `--brief -` reads the brief from stdin.
 
-Progress goes to stderr and to `progress.log` in the run directory. When the run ends, the path of `final.md` is printed on stdout.
+Progress goes to stderr and to `progress.log` in the run directory. When the run ends, the saved report's path is printed on stdout. If saving fails, the command returns an error and identifies the preserved report in the external run directory.
 
 With `--detach`, the command returns at once and the run continues in the background. Check on it with:
 
@@ -93,12 +94,26 @@ python3 ~/.pi/agent/skills/cross-review/scripts/xreview.py cancel <run-dir>
 | `--pi-tools LIST` | Pi tool allowlist (default: `read,grep,find,ls,git_inspect,subagent`) |
 | `--claude-arg ARG`, `--pi-arg ARG` | Pass an extra CLI argument through (repeatable) |
 | `--turn-timeout SECONDS` | Per-turn limit (default: 3600) |
-| `--run-dir DIR` | Output directory (default: `~/.local/state/xreview/runs/<timestamp>-<name>`) |
+| `--run-dir DIR` | External run-data directory (default: `~/.local/state/xreview/runs/<timestamp>-<name>`); does not move the saved report |
+| `--report-path FILE` | Override the finished report's location for review or verification; relative to the project root, must not already exist |
 | `--detach` | Return at once; the run continues in the background |
+
+### Saved reports
+
+By default, the runner saves a finished report copy in the **reviewed project's root**, after all reviewer turns finish:
+
+- review: `cross-review-<run-id>.md`
+- verification: `cross-review-<run-id>-verify-N.md`
+
+The project root is the Git worktree root, even when `--cwd` is a subdirectory. For a non-Git project, it is `--cwd`. Finding paths remain relative to `--cwd`. Existing files and symlinks are never replaced; default filenames gain a numeric suffix on collision.
+
+Use `--report-path FILE` on either command to choose another location, for example `--report-path docs/cross-review.md` or `--report-path /outside/project/review.md`. Relative paths resolve from the project root, the parent directory must already exist, and explicit destinations must not exist or be inside the run directory. The report points to its supporting files in the external run directory; those files are not copied into the project.
+
+Report saving also applies to stopped, cancelled, and failed reviews. If saving fails, the command exits with status `1`, preserves the report and reviewer outcome in the external run directory, and reports the save error. For detached runs, `status <run-dir>` shows the error and also returns `1`. Use the preserved report from its external location; there is no report-export retry command.
 
 ### What you get
 
-Each run writes to its own directory, `~/.local/state/xreview/runs/<YYYYMMDD-HHMMSS>-<name>/` (under `$XDG_STATE_HOME/xreview/runs/` if that is set), no matter which project you start it from; nothing is written to the reviewed project. `--run-dir` picks another location outside the reviewed repository. To find recent runs: `ls -t ~/.local/state/xreview/runs | head`.
+Each run writes to its own directory, `~/.local/state/xreview/runs/<YYYYMMDD-HHMMSS>-<name>/` (under `$XDG_STATE_HOME/xreview/runs/` if that is set), no matter which project you start it from. Only the finished report copy is written to the reviewed project by default; transcripts, sessions, and metadata stay outside it. `--run-dir` picks another location outside the reviewed repository. To find recent runs: `ls -t ~/.local/state/xreview/runs | head`.
 
 The run directory contains:
 
@@ -136,9 +151,9 @@ python3 ~/.pi/agent/skills/cross-review/scripts/xreview.py verify <run-dir>
 
 `verify` resumes both reviewer sessions in the run's working directory, with the settings the run used. Each reviewer gets the final report, or the latest plan if no report was written, and checks the changes against it, giving every plan item a verdict: `implemented`, `partial`, `deviates`, or `missing`. Each also lists unplanned changes and regressions, numbered per reviewer (`XA1`, ... and `XB1`, ...) so the two lists don't collide. Blocking works as in the review: a difference in what a change does, a missing part of a Major or Moderate item, or an unplanned change or regression that matters as much.
 
-- **Which changes:** by default `git diff HEAD`, the uncommitted changes, plus untracked files. `--diff REF` takes a commit, compared with the working tree, or a range such as `main..topic`. The reviewers run `git diff` themselves; the prompt holds only the diffstat. For changes that aren't in Git, `--patch FILE` (or `-` for stdin) puts a patch of up to 200 KB in the prompt instead.
+- **Which changes:** by default `git diff HEAD`, the uncommitted changes, plus untracked files. Unchanged report copies recorded by this review or its earlier verifications are excluded as generated artifacts; edited reports and other untracked files remain visible. `--diff REF` takes a commit, compared with the working tree, or a range such as `main..topic`. The reviewers run `git diff` themselves; the prompt holds only the diffstat. For changes that aren't in Git, `--patch FILE` (or `-` for stdin) puts a patch of up to 200 KB in the prompt instead.
 - **`--cross`** adds one turn in which each reviewer confirms or rejects the other's findings and may revise its verdicts. There is no revision loop: verify reports and never re-plans.
-- **Output** goes to `<run-dir>/verify-N/`; `final.md` stays as it was. `verify.md` summarizes how many items both reviewers mark implemented, then lists only item exceptions, current issues, disagreements, and material verification limitations. Missing verdicts are shown as not reported, not treated as success. `verify-details.md` retains the complete verdict table, full reviewer responses, session commands, and turn/cost details. `verify.json` keeps all machine-readable verdicts, including successful items, along with the outcome and turn log. A `verified` outcome means no reviewer reports a blocking issue; non-blocking gaps can still remain.
+- **Output** keeps the full record in `<run-dir>/verify-N/` and saves a report copy in the project root, or at `--report-path`; `final.md` stays as it was. `verify.md` summarizes how many items both reviewers mark implemented, then lists only item exceptions, current issues, disagreements, and material verification limitations. Missing verdicts are shown as not reported, not treated as success. `verify-details.md` retains the complete verdict table, full reviewer responses, session commands, and turn/cost details. `verify.json` keeps all machine-readable verdicts, including successful items, along with the outcome and turn log. A `verified` outcome means no reviewer reports a blocking issue; non-blocking gaps can still remain.
 - `--detach`, `status`, and `cancel` work as for a review; pass `status` and `cancel` the `verify-N` directory. The model, effort, tool, timeout, and extra-argument options override the run's settings.
 - A run that ended without agreement is verified against its latest plan, with a warning in `verify.md`. A run that produced no plan can't be verified.
 
@@ -153,11 +168,12 @@ The reviewers are configured for read-only work, but these controls are guardrai
 - **Pi** gets a read-only tool allowlist. Pi's permissions extension does not guard writes inside the working directory, so the allowlist is what keeps Pi read-only. Don't add `bash`, `edit`, or `write` to `--pi-tools`.
 - **Pi delegation** is limited to agents whose tools are all read-only, such as `scout` and `reviewer`. Write-capable agents such as `worker` are blocked, even with the subagent policy in `auto` mode. This uses the subagent extension's [launcher restriction](../../extensions/subagent/README.md#restrict-delegation-from-a-launcher).
 - `--claude-arg` and `--pi-arg` can loosen these restrictions; use them with care.
-- The run directory must be outside `--cwd`, so reviewers don't read the transcript.
+- The run directory must be outside the entire reviewed project, so reviewers don't read the transcript. The reviewers remain read-only, but the runner saves the finished report after they stop. Use an external `--report-path` if no files may be written to the project.
 
 ## Limitations
 
 - Two models agreeing is not verification. Shared blind spots survive, so check the plan before acting on it.
+- Earlier report copies remain visible in the project. The reviewers are told not to consult previous review reports unless the brief explicitly targets them; this is a prompt instruction, not an access restriction.
 - The Dispositions check counts a reviewer's finding ids only where they start a line, as headings, list items, and table rows do. It misses a finding a reviewer never numbered or numbered only mid-sentence.
 - The drafter writes the final report alone, after the approval. `final.md` warns when the report leaves out a plan item or adds one, but not when it changes what a fix does. `details.md` keeps the approved plan; compare the two if a fix in the report looks different from what you expected.
 - Each turn at high thinking levels can take many minutes; a full run is up to about a dozen agent turns.
@@ -173,4 +189,5 @@ The reviewers are configured for read-only work, but these controls are guardrai
 - **`deviations`** (verify): at least one reviewer found a blocking difference between the changes and the plan. `verify.md` lists each reviewer's position.
 - **`error`:** an agent CLI call failed or timed out; `final.md` has the message. A failed call is retried once after 30 seconds before the run ends, but a timeout or a CLI that couldn't start is not. When one reviewer fails during a parallel phase, the other is stopped too. Check that the CLI works on its own (`claude -p "hi"`, `pi -p "hi"`).
 - **`status` says the run stopped early:** the script itself failed. See `stderr.log` (detached runs) or the command's output.
+- **Run directory is inside the project:** choose an external `--run-dir`. Some older runs allowed a location inside the repository but outside a nested `--cwd`; verification now rejects those locations. Stop any active run, move its entire run directory outside the project, and pass the new path to `verify`. Previously saved report copies will still point to the old supporting-file location.
 - **Reviewer can't read files:** make sure `--cwd` is the repository that contains the target, and that the brief's paths are relative to it.

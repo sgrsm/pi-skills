@@ -5,7 +5,7 @@ description: Launches an automated cross-review in which Claude Code and Pi inde
 
 # cross-review
 
-`scripts/xreview.py` runs two fresh reviewer sessions, Claude Code and Pi. They review the target in parallel, cross-examine each other's reviews, and converge on one plan, writing `final.md` to a run directory. A run makes up to about a dozen agent turns, each of which can take many minutes. You launch the run and report on it; you are not one of the reviewers.
+`scripts/xreview.py` runs two fresh reviewer sessions, Claude Code and Pi. They review the target in parallel, cross-examine each other's reviews, and converge on one plan. The runner keeps `final.md` in an external run directory and saves a finished report copy in the reviewed project's root. A run makes up to about a dozen agent turns, each of which can take many minutes. You launch the run and report on it; you are not one of the reviewers.
 
 ## Write the brief
 
@@ -32,11 +32,13 @@ BRIEF
 - If your shell tool can run a command in the background and notify you when it finishes, run it that way.
 - Otherwise add `--detach`. The command returns at once and prints the run directory. When the user asks how the run is going, run `python3 <skill-dir>/scripts/xreview.py status <run-dir>`.
 
+For both review and verification, save the finished report in the reviewed project's root unless the user specifies otherwise. The runner does this automatically with a unique `cross-review-*.md` filename after the reviewers finish. The root is the Git worktree root, or `--cwd` for a non-Git project. Pass `--report-path <file>` to honor another location; relative paths are project-root-relative, the parent directory must exist, and an existing file is never replaced. If the user forbids all project writes, use an external report path. Keep `--run-dir` outside the project; it controls transcripts and metadata, not the report copy.
+
 Add `--drafter`, `--max-approval-turns`, `--claude-model`, `--claude-effort`, `--pi-model`, or `--pi-thinking` only when the user asks for them; `review --help` lists all options. After launching, show the user the brief you sent, the options you passed, and the run directory. If the user asks to stop the run, run `python3 <skill-dir>/scripts/xreview.py cancel <run-dir>`.
 
 ## Report the result
 
-When the run has finished, read `<run-dir>/final.md`. Report the outcome briefly, then the findings most severe first, with each problem's consequence and fix, without changing their meaning. Include remaining blocking disagreements with both positions and warnings that affect interpretation, such as omitted findings or plan items, added report items, or a report that could not be written. Remarks mark only decisions left to the user, not routine caveats or background.
+When the run has finished, read `<run-dir>/final.md` and give the user the saved report path printed by the command or `status`. If saving failed, relay the error and the external report location; do not claim the project-root save succeeded. Report the outcome briefly, then the findings most severe first, with each problem's consequence and fix, without changing their meaning. Include remaining blocking disagreements with both positions and warnings that affect interpretation, such as omitted findings or plan items, added report items, or a report that could not be written. Remarks mark only decisions left to the user, not routine caveats or background.
 
 Apply this reporting policy to both review and verification reports and to your reply:
 
