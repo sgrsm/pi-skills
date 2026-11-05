@@ -82,9 +82,9 @@ Only the newest timestamped report set is retained as the current source of trut
 
 The full audit is the default; there is no light/full selection. Validation commands and scratch requirements are discovered from current repository guidance, manifests, and test harnesses, without assuming particular extensions exist. Runtime checks need approved scratch and correctly resolved Pi host packages. Offline tests avoid personal state and live provider/MCP calls.
 
-The audit automatically refreshes routine host-package links and reuses Pi’s ready session scratch for validation. It asks only when additional permission or setup is needed. You can request that links remain unchanged.
+The audit automatically refreshes routine host-package links, redirects documentation links from superseded reports to equivalent evidence in the new set, and reuses Pi’s ready session scratch for validation. Link-only documentation updates preserve surrounding text and TDR statuses. It asks only when additional permission or setup is needed. You can prohibit either kind of link update.
 
-Extension fixes, dependency installations, configuration/TDR changes, and extension removal still require separate approval.
+Extension fixes, dependency installations, configuration/TDR changes (apart from those link-only updates), and extension removal still require separate approval.
 
 If checks cannot run or web access is unavailable, the reports record the gaps rather than claiming complete validation. Known host diagnostics can still fail without indicating a new regression.
 
