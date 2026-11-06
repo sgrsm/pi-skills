@@ -122,14 +122,15 @@ Each run writes to its own directory, `~/.local/state/xreview/runs/<YYYYMMDD-HHM
 The run directory contains:
 
 - `final.md`, the report to act on:
-  - a brief outcome and, when relevant, a one-sentence summary of checked criteria with exceptions; unchecked criteria are not counted as met;
+  - a brief outcome and, when relevant, a one-sentence summary of checked criteria with exceptions; unchecked criteria are not counted as met. When the brief lists several criteria, a **By criterion** sentence maps each to its plan items, or to `none`, naming the skill a criterion asks for;
   - warnings if the latest plan's Dispositions leave out a finding, or the final report leaves out or adds a plan item or omits a known blocking disagreement;
   - the drafter's final report: findings ordered by severity, each with its location, problem, fix, and any remarks; unresolved disputes; and remarks about the whole report. Remarks mark only decisions left to you. If the report turn failed, the latest plan and its suggested amendments take its place;
   - when the run didn't converge, the blocking disagreements as each reviewer stated them, if the report leaves any of them out;
   - when a reviewer asked you a question, the command to resume its session;
+  - a **Skills loaded** line with the skills each reviewer loaded, or `none` (see [Safety](#safety));
   - a pointer to `details.md` for the exchange, operational details, and resume commands.
 - `details.md`, how the run went:
-  - the outcome, the working directory, the drafter, and the run's times;
+  - the outcome, the working directory, the drafter, the skills each reviewer loaded, and the run's times;
   - the Dispositions and report warnings, if any;
   - remaining blocking disagreements, with both positions;
   - non-blocking notes that are still current. Superseded notes are listed only by item and turn, with their text left in `turns/`: notes from before the latest plan on a finding it disposes of or on an earlier version of a plan item, and notes on an item whose position a later turn changed;
@@ -137,7 +138,7 @@ The run directory contains:
   - the approver's last response, reported position changes, and resume commands;
   - a turn table with each turn's time and cost, and totals per reviewer. Claude reports a session's cost so far, so each turn shows the increase. Pi reports no cost. A failed call that was retried shows as `error, retried`, followed by the retry under the same turn number.
 - `turns/`: every prompt and reply, numbered in order
-- `brief.md`, `progress.log`, and `run.json` (outcome, start and end times, each reviewer's session and settings, and the turn log); detached runs also write `stderr.log`
+- `brief.md`, `progress.log`, and `run.json` (outcome, start and end times, each reviewer's session and settings, the skills each loaded, and the turn log); detached runs also write `stderr.log`
 - `verify-1/`, `verify-2/`, ...: one directory per [verify run](#verify-applied-changes)
 
 Exit status: `0` converged, `2` stopped unresolved (cap or dispute), `3` a reviewer needs your input, `1` error or cancelled.
@@ -170,6 +171,7 @@ The reviewers are configured for read-only work, but these controls are guardrai
 
 - **Claude** gets only the Read, Grep, Glob, Bash, and Skill tools, with no MCP servers and no subagents. It runs with `--permission-mode dontAsk`, so anything not pre-approved is denied. The launcher pre-approves read-only Git commands and denies Git's `--output` option, which writes a file. It reapplies these settings when it resumes a session.
 - **Skills:** Claude can load your installed skills, so a brief can name one to apply. A skill adds instructions, not tools, but a skill that declares `allowed-tools` in its frontmatter can pre-approve commands while it runs, so check any skill you name. To stop Claude from loading a skill, deny it with `--claude-arg=--settings --claude-arg='{"permissions":{"deny":["Skill(<name>)"]}}'`. Claude still sees the skill's name and description in its skill list. Pi lists your installed skills too; `--pi-arg=--no-skills` plus `--pi-arg=--skill --pi-arg=<path>` limits it to the skills you name.
+- **Skills loaded:** after the run, the reports list the skills each reviewer loaded, read from its session transcript: Claude's Skill calls and any read of a `SKILL.md`, which is how Pi loads a skill. The runner looks for Claude's transcript under `~/.claude/projects/` (or `$CLAUDE_CONFIG_DIR`) and Pi's under `~/.pi/agent/sessions/` (or `$PI_CODING_AGENT_DIR`, `$PI_CODING_AGENT_SESSION_DIR`). If a transcript is elsewhere, for example because of Pi's `--session-dir` option or `sessionDir` setting, the reviewer's skills show as not determined. Skills that only a Pi subagent loaded are not listed. The cross-review skill itself is never listed.
 - **Pi** gets a read-only tool allowlist. Pi's permissions extension does not guard writes inside the working directory, so the allowlist is what keeps Pi read-only. Don't add `bash`, `edit`, or `write` to `--pi-tools`.
 - **Pi delegation** is limited to agents whose tools are all read-only, such as `scout` and `reviewer`. Write-capable agents such as `worker` are blocked, even with the subagent policy in `auto` mode. This uses the subagent extension's [launcher restriction](../../extensions/subagent/README.md#restrict-delegation-from-a-launcher).
 - `--claude-arg` and `--pi-arg` can loosen these restrictions; use them with care.
