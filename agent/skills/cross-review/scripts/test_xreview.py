@@ -373,14 +373,13 @@ class OrchestratorTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def orchestrate(self, a_replies, b_replies, drafter="A", max_approval_turns=3, terminate=None, report=False,
-                    brief="Review SKILL.md."):
+    def orchestrate(self, a_replies, b_replies, drafter="A", max_approval_turns=3, terminate=None, report=False):
         self.a = FakeAgent("claude", a_replies)
         self.b = FakeAgent("pi", b_replies)
         log = RunLog(self.run_dir)
         orch = Orchestrator(
             agents={"A": self.a, "B": self.b},
-            brief=brief,
+            brief="Review SKILL.md.",
             cwd=Path("/work"),
             drafter=drafter,
             max_approval_turns=max_approval_turns,
@@ -438,7 +437,6 @@ class OrchestratorTest(unittest.TestCase):
         self.assertIn("Do not enumerate successful checks", prompt)
         self.assertIn("unverified, not met", prompt)
         self.assertIn("Omit process narration", prompt)
-        self.assertIn('maps each criterion to the plan items it led to, says "none"', prompt)
         for evidence_prompt in (self.a.prompts[0], prompt):
             self.assertIn("Class.method", evidence_prompt)
             self.assertIn("module.function", evidence_prompt)
@@ -909,95 +907,6 @@ class OrchestratorTest(unittest.TestCase):
         self.assertIn("01-A-independent.prompt.md", names)
         self.assertIn("02-B-independent.reply.md", names)
         self.assertIn("06-B-approve.reply.md", names)
-
-    def converge(self, brief):
-        return self.orchestrate(
-            [reply("A-REVIEW"), reply("A-CROSS"), reply("A-PLAN U1")],
-            [reply("B-REVIEW"), reply("B-CROSS"), reply("B-OK", status="agree")],
-            brief=brief,
-        )
-
-    def test_reports_list_the_skills_each_reviewer_loaded(self):
-        outcome, orch, log = self.converge("Apply the java-clean-audit and trim-tests skills.")
-        skills = {"A": ["java-clean-audit", "trim-tests"], "B": ["java-clean-audit"]}
-        final = render_final(outcome, orch, log, "t", skills=skills)
-        self.assertIn("Skills loaded: Claude: `java-clean-audit`, `trim-tests`; Pi: `java-clean-audit`.", final)
-        self.assertIn("- Skills loaded: Claude:", render_details(outcome, orch, log, "t", skills=skills))
-
-    def test_reports_show_none_and_undetermined_skills(self):
-        outcome, orch, log = self.converge("Review SKILL.md.")
-        final = render_final(outcome, orch, log, "t", skills={"A": [], "B": None})
-        self.assertIn("Skills loaded: Claude: none; Pi: not determined, no session transcript found.", final)
-        self.assertNotIn("Skills loaded", render_final(outcome, orch, log, "t"))
-
-
-def jsonl(path, entries):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
-    return path
-
-
-class TranscriptAgent:
-    def __init__(self, path):
-        self.path = path
-
-    def transcript(self):
-        return self.path
-
-
-class SessionSkillsTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
-
-    def test_reads_claude_skill_calls_and_skill_file_reads_in_first_load_order(self):
-        def assistant(*blocks):
-            return {"type": "assistant", "message": {"role": "assistant", "content": list(blocks)}}
-
-        skill_call = {"type": "tool_use", "name": "Skill", "input": {"skill": "java-clean-audit", "args": "x"}}
-        path = jsonl(self.root / "claude.jsonl", [
-            assistant({"type": "text", "text": "Reading skills/guidance-review/SKILL.md first."}),
-            assistant(skill_call),
-            assistant(skill_call),
-            assistant({"type": "tool_use", "name": "Skill", "input": {"skill": "cross-review"}}),
-            assistant({"type": "tool_use", "name": "Read", "input": {"file_path": "/s/trim-tests/SKILL.md"}}),
-            assistant({"type": "tool_use", "name": "Read", "input": {"file_path": "/s/trim-tests/references/x.md"}}),
-        ])
-        self.assertEqual(["java-clean-audit", "trim-tests"], xreview.session_skills(TranscriptAgent(path)))
-
-    def test_reads_pi_skill_file_reads_but_not_calls_made_inside_a_tool(self):
-        path = self.root / "pi.jsonl"
-        jsonl(path, [
-            {"type": "message", "message": {"role": "assistant", "content": [
-                {"type": "toolCall", "id": "1", "name": "read", "arguments": {"path": "/a/skills/trim-tests/SKILL.md"}}]}},
-            {"type": "message", "message": {"role": "toolResult", "toolCallId": "2", "toolName": "subagent",
-                                            "nestedCalls": {"complete": True, "calls": [
-                                                {"id": "3", "name": "read", "status": "ok",
-                                                 "arguments": {"path": "/a/skills/docx/SKILL.md"}}]}}},
-        ])
-        path.write_text(path.read_text() + "not json\n")
-        self.assertEqual(["trim-tests"], xreview.session_skills(TranscriptAgent(path)))
-
-    def test_missing_transcript_is_not_determined(self):
-        self.assertIsNone(xreview.session_skills(TranscriptAgent(None)))
-        self.assertIsNone(xreview.session_skills(TranscriptAgent(self.root / "gone.jsonl")))
-
-    def test_agents_find_their_transcripts(self):
-        claude = jsonl(self.root / "claude" / "projects" / "-work" / "abc.jsonl", [])
-        pi = jsonl(self.root / "pi" / "sessions" / "--work--" / "2026-11-06T09-27-25-912Z_xr-1.jsonl", [])
-        claude_agent = ClaudeAgent(cwd=Path("/work"), name="n", session_id="abc")
-        pi_agent = PiAgent(cwd=Path("/work"), session_id="xr-1", name="n")
-        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.root / "claude"),
-                                          "PI_CODING_AGENT_DIR": str(self.root / "pi")}):
-            os.environ.pop("PI_CODING_AGENT_SESSION_DIR", None)
-            self.assertEqual(claude, claude_agent.transcript())
-            self.assertEqual(pi, pi_agent.transcript())
-            self.assertIsNone(ClaudeAgent(cwd=Path("/work"), name="n").transcript())
-            self.assertIsNone(PiAgent(cwd=Path("/work"), session_id="xr-2", name="n").transcript())
-        with mock.patch.dict(os.environ, {"PI_CODING_AGENT_SESSION_DIR": str(self.root / "pi" / "sessions"),
-                                          "PI_CODING_AGENT_DIR": str(self.root / "elsewhere")}):
-            self.assertEqual(pi, pi_agent.transcript())
 
 
 PLAN_TEXT = "### U1 · Moderate · Fix the rule\n### U2 · Minor · Rename\n### U3 · Minor (optional) · Tidy"

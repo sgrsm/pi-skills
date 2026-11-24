@@ -52,8 +52,6 @@ CLAUDE_TOOLS = "Read,Grep,Glob,Bash,Skill"
 CLAUDE_READ_ONLY_GIT = ("git status", "git diff", "git log", "git show", "git blame", "git ls-files", "git rev-parse")
 # --output makes diff-producing Git commands write a file.
 CLAUDE_DENIED = ("Edit", "Write", "NotebookEdit", "Bash(git *--output*)")
-# Reviewers may read this skill's own instructions, but it is not a skill they apply.
-OWN_SKILL = "cross-review"
 TERMINATE_GRACE = 10.0
 RETRY_DELAY = 30.0  # seconds before the one retry of a failed agent call
 CANCEL_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
@@ -375,7 +373,7 @@ $reporting
 
 $locations
 
-Start with one brief sentence on whether the target needs changes, without restating the run's outcome. If there are no plan items, say "No issues found within the reviewed scope", note any material verification limitations, and omit empty headings. Otherwise, if the brief lists more than one criterion, add one sentence that maps each criterion to the plan items it led to, says "none" for a criterion that led to none, and names the skill where the brief asks for one, for example: "By criterion: operational impact: U1, U3; code hygiene (`java-clean-audit`): none; test value (`trim-tests`): U4." Then use this structure:
+Start with one brief sentence on whether the target needs changes, without restating the run's outcome. If there are no plan items, say "No issues found within the reviewed scope", note any material verification limitations, and omit empty headings. Otherwise use this structure:
 
 ## Findings
 
@@ -488,8 +486,6 @@ class Agent(Protocol):
     def send(self, prompt: str) -> tuple[str, dict]: ...
 
     def resume_hint(self) -> str: ...
-
-    def transcript(self) -> Path | None: ...
 
 
 def signal_group(pgid: int, sig: int) -> None:
@@ -658,13 +654,6 @@ class ClaudeAgent:
             return "(no Claude session was created)"
         return f"cd {shlex.quote(str(self.cwd))} && claude --resume {self.session_id}"
 
-    def transcript(self) -> Path | None:
-        """Claude Code keeps a session's transcript under its config directory, by project."""
-        if not self.session_id:
-            return None
-        config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
-        return min((config / "projects").glob(f"*/{self.session_id}.jsonl"), default=None)
-
 
 @dataclasses.dataclass
 class PiAgent:
@@ -703,65 +692,6 @@ class PiAgent:
 
     def resume_hint(self) -> str:
         return f"cd {shlex.quote(str(self.cwd))} && pi --session-id {self.session_id}"
-
-    def transcript(self) -> Path | None:
-        """Pi names a session file <timestamp>_<session id>.jsonl, in its session directory by working directory."""
-        agent_dir = Path(os.environ.get("PI_CODING_AGENT_DIR") or Path.home() / ".pi" / "agent").expanduser()
-        sessions = Path(os.environ.get("PI_CODING_AGENT_SESSION_DIR") or agent_dir / "sessions").expanduser()
-        return min(sessions.rglob(f"*_{self.session_id}.jsonl"), default=None)
-
-
-# --- Skills ----------------------------------------------------------------
-
-
-def tool_calls(node):
-    """Yield (name, arguments) for each tool call in a transcript entry: Claude's
-    `tool_use` blocks and Pi's `toolCall` blocks. Calls a tool made on its own,
-    such as a Pi subagent's, are recorded differently and not included."""
-    if isinstance(node, dict):
-        if node.get("type") in ("tool_use", "toolCall") and isinstance(node.get("name"), str):
-            arguments = node.get("input", node.get("arguments"))
-            yield node["name"], arguments if isinstance(arguments, dict) else {}
-        for value in node.values():
-            yield from tool_calls(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from tool_calls(value)
-
-
-def loaded_skill(name: str, arguments: dict) -> str | None:
-    """The skill a tool call loads: Claude's Skill tool, or a read of a skill's
-    SKILL.md, which is how Pi loads a skill."""
-    if name == "Skill":
-        skill = arguments.get("skill")
-        return skill if isinstance(skill, str) and skill else None
-    if name.lower() == "read":
-        path = arguments.get("file_path") or arguments.get("path")
-        if isinstance(path, str) and Path(path).name == "SKILL.md":
-            return Path(path).parent.name
-    return None
-
-
-def session_skills(agent: Agent) -> list[str] | None:
-    """The skills an agent's session loaded, in first-load order; None if its
-    transcript can't be found or read."""
-    try:
-        path = agent.transcript()
-        if path is None:
-            return None
-        lines = path.read_text(errors="replace").splitlines()
-    except OSError:
-        return None
-    loaded = {}
-    for line in lines:
-        try:
-            entry = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        for name, arguments in tool_calls(entry):
-            if (skill := loaded_skill(name, arguments)) and skill != OWN_SKILL:
-                loaded.setdefault(skill, None)
-    return list(loaded)
 
 
 # --- Run log ---------------------------------------------------------------
@@ -1319,24 +1249,6 @@ def report_warning(orch: Orchestrator, artifact_dir: Path = Path(".")) -> str | 
             f"Compare it with the plan in `{artifact_dir / 'details.md'}`.")
 
 
-# Skills per reviewer label, as read from its session transcript; None where it could not be read.
-Skills = dict[str, list[str] | None]
-
-
-def skills_line(orch: Orchestrator, skills: Skills | None) -> str | None:
-    """Which skills each reviewer loaded, "none" included, so a reader can check
-    them against the skills the brief names."""
-    if skills is None:
-        return None
-    listed = []
-    for label in LABELS:
-        loaded = skills.get(label)
-        names = ("not determined, no session transcript found" if loaded is None
-                 else ", ".join(f"`{skill}`" for skill in loaded) or "none")
-        listed.append(f"{reviewer(orch, label)}: {names}")
-    return f"Skills loaded: {'; '.join(listed)}."
-
-
 def reviewer_totals(orch: Exchange, turns: list[dict]) -> list[str]:
     lines = []
     for label in LABELS:
@@ -1352,11 +1264,9 @@ def reviewer_totals(orch: Exchange, turns: list[dict]) -> list[str]:
 
 
 def render_final(outcome: Outcome, orch: Orchestrator, log: RunLog, title: str,
-                 ended: dt.datetime | None = None, *, artifact_dir: Path = Path("."),
-                 skills: Skills | None = None) -> str:
+                 ended: dt.datetime | None = None, *, artifact_dir: Path = Path(".")) -> str:
     """The consolidated report: the outcome, the drafter's final report (or the
-    latest plan when there is none), the skills each reviewer loaded, and where
-    to find the details."""
+    latest plan when there is none), and where to find the details."""
     lines = [f"# Cross-review: {title}", "", describe(outcome, orch), ""]
     for warning in (disposition_warning(orch), report_warning(orch, artifact_dir)):
         if warning:
@@ -1388,21 +1298,17 @@ def render_final(outcome: Outcome, orch: Orchestrator, log: RunLog, title: str,
                 lines += [f"- **{item}**", *positions]
             lines.append("")
 
-    if loaded := skills_line(orch, skills):
-        lines += [loaded, ""]
     lines += [f"Details and resume commands: `{artifact_dir / 'details.md'}`."]
     return named("\n".join(lines).rstrip("\n") + "\n", orch)
 
 
 def render_details(outcome: Outcome, orch: Orchestrator, log: RunLog, title: str,
-                   ended: dt.datetime | None = None, *, skills: Skills | None = None) -> str:
+                   ended: dt.datetime | None = None) -> str:
     """Everything about how the run went: notes, the latest plan and the last
     responses to it, position changes, sessions, and turns."""
-    loaded = skills_line(orch, skills)
     lines = [f"# Cross-review details: {title}", "", describe(outcome, orch), "",
              f"- Working directory: `{orch.cwd}`",
              f"- Reviewers: {reviewer(orch, 'A')} and {reviewer(orch, 'B')}; drafter: {reviewer(orch, orch.drafter)}",
-             *([f"- {loaded}"] if loaded else []),
              f"- Finding ids: A1, A2, ... are {reviewer(orch, 'A')}'s; B1, B2, ... are {reviewer(orch, 'B')}'s; "
              "U1, U2, ... are plan items",
              run_times(log.started, ended or dt.datetime.now()),
@@ -1927,16 +1833,15 @@ def review(args: argparse.Namespace) -> int:
     orch = Orchestrator(agents=agents, brief=brief, cwd=cwd, drafter="A" if args.drafter == "claude" else "B",
                         max_approval_turns=args.max_approval_turns, log=log, echo=echo)
     outcome, ended = run_to_end(orch, echo)
-    skills = {label: session_skills(agent) for label, agent in agents.items()}
 
-    log.write("details.md", render_details(outcome, orch, log, slug, ended, skills=skills))
+    log.write("details.md", render_details(outcome, orch, log, slug, ended))
     final, saved = save_completed_report(log, "final.md", "run.json", {
         "outcome": dataclasses.asdict(outcome), "cwd": str(cwd), "project_root": str(root), "drafter": orch.drafter,
         "started": log.started.isoformat(timespec="seconds"), "ended": ended.isoformat(timespec="seconds"),
         "turn_timeout": args.turn_timeout,
         "reviewers": {label: reviewer_record(agent) for label, agent in agents.items()},
-        "skills": skills, "turns": log.turns}, render_final(outcome, orch, log, slug, ended, skills=skills),
-        render_final(outcome, orch, log, slug, ended, artifact_dir=log.dir, skills=skills),
+        "turns": log.turns}, render_final(outcome, orch, log, slug, ended),
+        render_final(outcome, orch, log, slug, ended, artifact_dir=log.dir),
         destination, unique=args.report_path is None, echo=echo)
     echo(f"{outcome.result}: {final}")
     if not args.detach:
