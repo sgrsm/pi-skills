@@ -1,6 +1,6 @@
 ---
 name: java-clean-code
-description: Reviews Java code inside methods and classes for clean-code problems, covering naming, function design, duplication, comments, null and Optional contracts, exception handling, hidden side effects, shared mutable state, and tests that block refactoring. Use for a Java file, diff, PR, method, or class when the question is readability or safe refactoring. For class, interface, or package design use java-clean-solid. For a broad repository or module audit use java-clean-audit. For trimming test suites use trim-tests.
+description: Reviews Java code inside methods and classes for clean-code problems, covering naming, function design, duplication, comments, null and Optional contracts, exception handling, hidden side effects, shared mutable state, and tests that block refactoring. Use for a Java file, diff, PR, method, or class when the question is readability or safe refactoring. For class, interface, or package design use java-clean-solid. For a broad repository or module audit use java-clean-audit. For reviewing test code or a test suite use java-test-review.
 compatibility: Java 8+ with Maven or Gradle; plain Java or Spring. Suggestions follow the Java version found in the build files.
 ---
 

@@ -178,8 +178,6 @@ Finding (Moderate, tests that block refactoring): a test verifies every collabor
 
 Finding (Moderate, Nondeterminism): `if (invoice.dueDate().isBefore(LocalDate.now()))` in domain logic, tested with dates relative to today. Fix: inject a `Clock`, or pass `LocalDate today` into the domain method.
 
-Not a finding: camelCase test names or `@DisplayName` when that is the project's convention.
-
 ## Shared mutable state
 
 Finding (Critical when requests run concurrently):

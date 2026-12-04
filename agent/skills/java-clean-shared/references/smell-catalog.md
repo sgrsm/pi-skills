@@ -48,11 +48,10 @@ Owners: `java-clean-code` reports the Local smells; `java-clean-solid` reports t
 
 ### Tests
 
-Trimming a test suite is `trim-tests`' job. Here, check whether tests protect and allow the refactorings you suggest.
+Reviewing test code or a test suite is `java-test-review`'s job. Here, check only whether tests protect and allow the refactorings you suggest.
 
-- **Tests that block refactoring.** Flag: assertions on private or internal state, `verify` on every interaction, mocks of value objects or third-party types, reflection into fields. Fix: assert observable outcomes; fakes for your own ports; wrap third-party types and cover the wrapper with an integration test.
-- **Nondeterminism.** Flag: `Thread.sleep`, `Instant.now()` or `LocalDate.now()`, `UUID.randomUUID()`, or `new Random()` inside logic that tests need to control; order-dependent tests or shared mutable fixtures. Fix: inject a `Clock` or a supplier; poll with a timeout (Awaitility) instead of sleeping; build fresh fixtures per test.
-- **Unclear tests.** Flag: names that don't state the behavior, several unrelated behaviors in one test, `assertTrue(a.equals(b))` instead of an assertion that reports the difference. Skip: naming styles that match the project's convention. Fix: rename, split, use specific assertions.
+- **Tests that block refactoring.** Flag: tests that would fail on the refactoring you suggest although behavior stays the same, such as assertions on private or internal state, `verify` on every interaction, or mocks of the types you are reshaping. Fix: change them to assert observable outcomes as part of the refactoring.
+- **Nondeterminism.** Flag: `Instant.now()` or `LocalDate.now()`, `UUID.randomUUID()`, or `new Random()` inside logic that tests need to control. Fix: inject a `Clock` or a supplier.
 - **Missing safety net.** Flag: a refactoring you recommend on risky or unclear code that no test would catch going wrong. Fix: characterization tests first.
 
 ### Concurrency

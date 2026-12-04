@@ -22,7 +22,7 @@ Find the few root causes that make this codebase expensive or risky to change, a
 4. **Architecture pass** over the dependency graph: cycles, dependency-rule violations, leaking models, over-exposed APIs.
 5. **Design pass** on the hotspots and flows with the `java-clean-solid` principle checks.
 6. **Local pass** on the same code with the `java-clean-code` checks. Keep only smells that are root causes, correctness hazards, or high-payoff.
-7. **Tests.** Check whether tests protect the hotspots, and whether the design forces heavy setup (a full application context, external services) to test pure logic.
+7. **Tests.** Check whether tests protect the hotspots, and whether the design forces heavy setup (a full application context, external services) to test pure logic. For a review of the tests themselves, mention that `java-test-review` can go deeper.
 8. **Rank.** Merge symptoms into root causes, then apply the contract's severity and caps.
 
 If history isn't available (no repository, shallow clone), say so in the scope line and pick hotspots by size and structure instead of change frequency.

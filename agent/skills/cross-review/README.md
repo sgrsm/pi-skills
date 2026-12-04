@@ -31,7 +31,7 @@ In the conversation, Claude is "Reviewer A" and Pi is "Reviewer B"; neither is t
 Invoke the skill (`/cross-review` in Claude Code, `/skill:cross-review` in Pi) or ask for a cross-review in plain words. The agent writes a self-contained brief, starts the run in the background, shows you the brief and the [run directory](#what-you-get), and reports `final.md` when the run is done. Claude Code is notified when the run finishes; Pi starts it detached, so ask Pi for the status later.
 
 ```text
-Cross-review the trim-tests skill with guidance-review. No changes.
+Cross-review the java-test-review skill with guidance-review. No changes.
 ```
 
 ```text
@@ -43,7 +43,7 @@ Cross-review src/main/java/com/acme/billing for clean-code problems, at most eig
 ```
 
 ```text
-Cross-review the trim-tests skill with guidance-review. Use Claude Opus at xhigh effort, and Pi with gpt-6.1-sol at high thinking.
+Cross-review the java-test-review skill with guidance-review. Use Claude Opus at xhigh effort, and Pi with gpt-6.1-sol at high thinking.
 ```
 
 ```text
@@ -57,7 +57,7 @@ Useful inputs: the target, the criteria or skill to apply, exclusions, and any o
 Write a brief: the target, the criteria, any skill to use, and exclusions. For example:
 
 ```text
-Review the trim-tests skill: agent/skills/trim-tests/SKILL.md, its README,
+Review the java-test-review skill: agent/skills/java-test-review/SKILL.md, its README,
 and references/. Use the guidance-review skill. Check for stale, imprecise,
 or over-prescriptive guidance. Do not change files.
 ```
@@ -65,7 +65,7 @@ or over-prescriptive guidance. Do not change files.
 Run it from a terminal (it can take a while, so a separate tab or background job works well):
 
 ```bash
-python3 ~/.pi/agent/skills/cross-review/scripts/xreview.py review --brief brief.md --cwd ~/.pi --name trim-tests
+python3 ~/.pi/agent/skills/cross-review/scripts/xreview.py review --brief brief.md --cwd ~/.pi --name java-test-review
 ```
 
 Run both reviewers in the repository that owns the target. For shared skills, that's `~/.pi`, so both cite the same paths. `--brief -` reads the brief from stdin.

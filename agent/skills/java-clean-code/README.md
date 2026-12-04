@@ -2,7 +2,7 @@
 
 Quick guide for asking the agent (Pi or Claude Code) to review Java methods, classes, files, or diffs for readability and safe refactoring.
 
-Use it when the main questions are inside the code: naming, method shape, duplication, comments, null and `Optional` contracts, exception handling, hidden side effects, shared mutable state, or tests that get in the way of refactoring. Use `java-clean-solid` for class, interface, or package design, `java-clean-audit` for a broad module or repository audit, and `trim-tests` to slim down a test suite.
+Use it when the main questions are inside the code: naming, method shape, duplication, comments, null and `Optional` contracts, exception handling, hidden side effects, shared mutable state, or tests that get in the way of refactoring. Use `java-clean-solid` for class, interface, or package design, `java-clean-audit` for a broad module or repository audit, and `java-test-review` to review test code or a test suite.
 
 ## Useful inputs
 
