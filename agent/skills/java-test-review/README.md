@@ -49,7 +49,7 @@ By default, the agent performs a read-only review (apart from running the tests 
 - prioritized `keep`, `delete`, `merge`, `convert`, `simplify`, `strengthen`, or `add` actions with locations and evidence, highest risk first;
 - for each deletion or merge, the retained test and assertion that protect the guarantee, or why none is needed;
 - for each proposed test, the guarantee, why it is worth the code, and where it belongs, with uncovered code not worth testing listed briefly as accepted gaps;
-- shorter alternatives for overlong or vague test names;
+- clearer test names, including shorter alternatives for overlong ones;
 - assumptions, unresolved risks, and validation steps;
 - when they help the decision, the current test shape, a proposed portfolio by layer, a guarantee map, and LOC/runtime/maintenance savings that have a defensible basis.
 

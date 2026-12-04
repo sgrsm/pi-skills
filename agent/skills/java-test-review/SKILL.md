@@ -30,14 +30,14 @@ A gap is a guarantee worth protecting for which no test passes question 1.
 ## References
 
 - [Test smells](references/test-smells.md): code-level signals for test doubles and wiring, implementation coupling, false confidence, nondeterminism, fixtures, readability, and naming. Read before concluding any review.
-- [Suite playbook](references/suite-playbook.md): guarantee mapping, target shape and layer ownership, suite-level trimming, overlap, gap triage, decisions, and safe edits. Read for feature, module, or suite scope; before recommending `add`, `convert`, or a deletion or merge that relies on a test in another layer; and before applying changes.
+- [Suite playbook](references/suite-playbook.md): guarantee mapping, target shape and layer ownership, suite-level trimming, overlap, gap triage, decisions, and safe edits. Read for feature, module, or suite scope; when coverage gaps are in question; before recommending `add`, `convert`, or a deletion or merge that relies on a test in another layer; and before applying changes.
 
 ## Workflow
 
 1. **Scope.** Identify the target (test class, diff, feature or flow, module), the production code it covers, build tool, Java and Spring Boot versions, test frameworks, repository instructions, and quality gates (coverage or mutation thresholds, mandated test layers). For a diff, read the changed tests, the production code they target, and directly affected tests. For a class or diff, widen to suite-level mapping only when cross-layer redundancy or a gap is suspected.
 2. **Map guarantees.** Infer critical guarantees from requirements, production branches, API and event schemas, persistence, security, transactions, retries, idempotency, and failure handling. Treat uncertain guarantees as questions, not disposable behavior.
 3. **Inventory.** For each test or coherent group, record its layer and runtime cost, entry point, real versus doubled collaborators, observable assertion, owned guarantee, overlap, and setup brittleness. Group tests by role to keep the inventory short.
-4. **Assess.** Apply the four questions and the test smells. At wider scope, assign each guarantee to the cheapest credible layer and triage gaps with the suite playbook.
+4. **Assess.** Apply the four questions and the test smells. At wider scope, assign each guarantee to the cheapest credible layer. When gaps are in question at any scope, triage them with the suite playbook.
 5. **Recommend actions.** Label each `keep`, `delete`, `merge`, `convert`, `simplify`, `strengthen`, or `add`, with the evidence below.
 6. **Validate.** Check that every retained business and operational guarantee still has an owning test, and state residual uncertainty. For requested edits, follow the playbook's safe-edit steps.
 

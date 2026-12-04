@@ -127,7 +127,7 @@ When edits are requested:
 
 1. Run focused existing tests when practical and record the baseline.
 2. Delete, convert, or simplify in small groups with explicit guarantee mappings; do not change production behavior unless separately requested.
-3. Preserve known-defect regressions unless their guarantee is clearly transferred.
+3. Preserve known-defect regressions unless their guarantee is clearly transferred or the developer chose to drop it.
 4. For `add` or `strengthen`, confirm when cheap that the new assertion would fail against the regression it targets.
 5. Run focused tests after each meaningful group when feedback is reasonably fast, then required module tests and lint/type/static checks.
 6. Report unrun tests, environmental failures, uncertain guarantees, and relevant validation results.
