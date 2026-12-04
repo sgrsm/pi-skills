@@ -89,9 +89,9 @@ Coverage tools find candidates; the review decides which deserve test code, with
 
 ### Sources
 
-- **JaCoCo.** Read an existing report before running anything. Maven writes `target/site/jacoco/` (`jacoco.csv` ranks classes by missed lines and branches; `jacoco.xml` has per-line detail), with `jacoco-it/` or `jacoco-aggregate/` for integration or multi-module reports. Gradle writes `build/reports/jacoco/<task>/` (HTML by default; XML and CSV only when enabled).
-- **Report trust.** Check that the report is newer than the code in scope, and which test phases it includes: integration tests count only when they ran with the agent or their data was merged. Run the build only when it is cheap or the user agrees.
-- **PIT.** Surviving mutants, when a report exists (`target/pit-reports/`, `build/reports/pitest/`), show covered code that no assertion protects.
+- **JaCoCo.** Read an existing report before running anything. Maven writes `target/site/jacoco/` (`jacoco.csv` has per-class missed and covered counts to sort by; `jacoco.xml` has per-line detail), with `jacoco-it/` or `jacoco-aggregate/` for integration or multi-module reports. Gradle writes `build/reports/jacoco/<task>/` (HTML by default; XML and CSV only when enabled).
+- **Report trust.** Check that the report is newer than the code in scope and which test phases it covers. If JaCoCo is configured and the report is missing or stale, regenerate it without asking, with the repository's required flags: `mvn test` (add `jacoco:report` when the report goal isn't bound to the test phase) or `gradle test jacocoTestReport`. Tests that run in later phases, such as Failsafe `*IT` classes or a separate Gradle `integrationTest` task, count only when their phase ran with the JaCoCo agent; when the project has them, also run their phase or task (`mvn verify`, `gradle integrationTest`) and include their coverage.
+- **PIT.** If a report already exists, treat surviving mutants as leads to weak assertions or missing cases, not proof.
 - **crap4java.** When available, its complexity-and-coverage ranking helps prioritize.
 - **Guarantee map.** Line coverage cannot show handling that is missing entirely, such as no guard against a duplicate submission. Report those as risks to confirm, not as `add` actions.
 
@@ -99,7 +99,7 @@ Covered is not protected: a branch executed by a test whose assertions would not
 
 ### Worth a test
 
-Close a gap when its likelihood or impact is high and nothing else would catch it:
+Recommend `add` or `strengthen` when the risk a test would remove clearly outweighs its cost, and present borderline cases as decisions with pros and cons. Weigh these factors together; none decides alone:
 
 - **Likelihood:** branching complexity, recent churn or bug history (`git log`), reachability from external input, concurrency or timing, tricky arithmetic (rounding, currency, time zones).
 - **Impact:** money, data loss or corruption, security or tenant isolation, compliance, irreversible external effects, customer-visible errors.
@@ -113,11 +113,11 @@ Usually not worth a test: accessors, records, Lombok or other generated code, tr
 | Category | Use when | Action |
 |---|---|---|
 | Safe trim | Another retained test clearly owns the guarantee, or the test only re-proves framework/library behavior. | `delete` or `merge` |
-| Low-value guarantee | The test owns a real guarantee whose failure is unlikely, cheap, or caught elsewhere, and no retained test owns it. | `delete`, presented as a decision |
+| Low-value guarantee | The test owns a real guarantee that no retained test owns, but its cost outweighs the risk it covers. | `delete`, presented as a decision |
 | Cheaper layer | A valuable guarantee sits at an unnecessarily expensive layer. | `convert`, naming the retained assertions |
-| Worth closing | A likely or costly guarantee has no protecting test, or only one whose assertions would not notice the break. | `strengthen`, else `add` at the cheapest credible layer |
-| Accepted gap | Uncovered code whose failure is unlikely, cheap, or caught elsewhere. | List in one grouped line |
-| Confirmation required | Intent may encode an undocumented production, regulatory, compatibility, security, or incident-derived requirement. | Ask before deletion |
+| Worth closing | A guarantee has no protecting test, or only one whose assertions would not notice the break, and the risk clearly outweighs the cost of a test. | `strengthen`, else `add` at the cheapest credible layer |
+| Accepted gap | Uncovered code whose risk is small next to the cost of a test. | List in one grouped line |
+| Confirmation required | Intent may encode an undocumented production, regulatory, compatibility, security, or incident-derived requirement. | Present as a decision |
 
 Among changes of similar risk, prefer those that save the most observed cost: duplicate slow integrations and avoidable context or container startup first, minor helper cleanup last.
 
@@ -128,7 +128,7 @@ When edits are requested:
 1. Run focused existing tests when practical and record the baseline.
 2. Delete, convert, or simplify in small groups with explicit guarantee mappings; do not change production behavior unless separately requested.
 3. Preserve known-defect regressions unless their guarantee is clearly transferred.
-4. For `add` or `strengthen`, confirm when cheap that the new assertion fails against the regression it targets, for example with a PIT run, or by breaking the code locally and restoring it.
+4. For `add` or `strengthen`, confirm when cheap that the new assertion would fail against the regression it targets.
 5. Run focused tests after each meaningful group when feedback is reasonably fast, then required module tests and lint/type/static checks.
 6. Report unrun tests, environmental failures, uncertain guarantees, and relevant validation results.
 

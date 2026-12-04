@@ -10,9 +10,10 @@ Goal: a lean, readable, trustworthy suite in which every test protects a guarant
 
 ## Default posture
 
-- Default to read-only recommendations; edit tests only when explicitly asked.
+- Default to read-only recommendations; edit tests only when explicitly asked. Running the build's tests to regenerate a missing or stale coverage report is allowed.
 - Apply one value bar in both directions. Delete, merge, or simplify a test whose cost exceeds the guarantee it protects; add or strengthen one only when an unprotected guarantee is likely or costly enough to justify the test code. Optimize confidence against cost, not LOC, coverage, or test counts.
-- Preserve observable business and operational guarantees. Shared line execution does not prove duplication, and covered lines are not necessarily protected.
+- Discover, assess, and recommend; the developer decides. Never drop a guarantee silently: present removing the last test that owns a guarantee, and adding or skipping a test for a borderline gap, as a decision with pros and cons.
+- Shared line execution does not prove duplication, and covered lines are not necessarily protected.
 - Follow repository instructions, conventions, and enforced quality gates; flag a conflict rather than bypassing them. Wasteful test conventions may be challenged; name each proposed or applied departure in the report.
 
 ## Judging a test
@@ -51,8 +52,8 @@ A gap is a guarantee worth protecting for which no test passes question 1.
 
 ## Guardrails
 
-- Do not trade away distinct negative-path, security, transaction, concurrency, idempotency, retry, schema, compatibility, or incident-regression guarantees for a leaner suite.
-- For each proposed deletion, look for regression intent in the test's name, comments, and issue references; when intent is still unclear, inspect relevant history. Preserve unresolved incident-derived guarantees or ask for confirmation.
+- Removing the last test for a negative-path, security, transaction, concurrency, idempotency, retry, schema, compatibility, or incident-regression guarantee is always a decision, never a safe trim.
+- For each proposed deletion, look for regression intent in the test's name, comments, and issue references; when intent is still unclear, inspect relevant history. Present unresolved incident-derived guarantees as decisions.
 - Do not mock the class under test, private or static internals, DTO accessors, records, Lombok output, or Spring merely to retain a test.
 - Keep a test only for a distinct guarantee or diagnostic role; prefer deleting an unnecessary test over building utilities for it.
 - Add tests only for triaged gaps: no coverage targets, per-method tests, or tests of framework-generated behavior. Prefer strengthening an assertion in a test that already runs the code over writing a new test.

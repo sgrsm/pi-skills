@@ -11,7 +11,7 @@ Provide these, or ask the agent (Pi or Claude Code) to discover them:
 - target test class, feature, package, module, files, or branch diff;
 - requirements or acceptance criteria, especially critical failure behavior;
 - Maven/Gradle command, required profiles, and any coverage or mutation-testing gates;
-- existing JaCoCo or PIT reports, if you want gaps triaged;
+- existing JaCoCo or PIT reports, if you want gaps triaged (the agent regenerates a missing or stale JaCoCo report by running the tests);
 - known production, security, transaction, messaging, retry, idempotency, or compatibility risks;
 - whether you want recommendations only or applied changes;
 - desired evidence such as estimated LOC reduction, runtime comparison, or a guarantee-to-test map.
@@ -44,7 +44,7 @@ Apply the agreed plan to these tests, run the focused baseline first, and report
 
 ## What to expect
 
-By default, the agent performs a read-only review and reports:
+By default, the agent performs a read-only review (apart from running the tests to refresh coverage) and reports:
 
 - prioritized `keep`, `delete`, `merge`, `convert`, `simplify`, `strengthen`, or `add` actions with locations and evidence, highest risk first;
 - for each deletion or merge, the retained test and assertion that protect the guarantee, or why none is needed;
